@@ -1,0 +1,30 @@
+package com.sudoku.game
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import com.sudoku.game.game.GameViewModel
+import com.sudoku.game.ui.SudokuApp
+import com.sudoku.game.ui.SudokuTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val vm: GameViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            SudokuTheme {
+                SudokuApp(vm)
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        vm.onAppBackground() // auto-pause the clock and save progress
+    }
+}
