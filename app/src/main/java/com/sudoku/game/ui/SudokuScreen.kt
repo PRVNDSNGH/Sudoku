@@ -115,6 +115,10 @@ private fun MenuScreen(state: GameUiState, vm: GameViewModel) {
                 }
             }
         }
+        val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+        TextButton(onClick = { runCatching { uriHandler.openUri("https://prvndsngh.github.io/Sudoku/privacy.html") } }) {
+            Text("Privacy policy", style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 
