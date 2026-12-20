@@ -528,7 +528,7 @@ private fun NumberPad(state: GameUiState, onNumber: (Int) -> Unit) {
     }
 }
 
-private fun formatTime(seconds: Long): String {
+internal fun formatTime(seconds: Long): String {
     val h = seconds / 3600
     val m = (seconds % 3600) / 60
     val s = seconds % 60
