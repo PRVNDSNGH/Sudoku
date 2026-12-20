@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.sudoku.game"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.sudoku.game"
+        applicationId = "com.thelambdalabs.sudoku"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
     }

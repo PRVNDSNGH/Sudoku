@@ -1,6 +1,6 @@
 # Sudoku (Android)
 
-Kotlin + Jetpack Compose (Material 3). minSdk 26, targetSdk 35.
+Kotlin + Jetpack Compose (Material 3). minSdk 26, targetSdk 36.
 
 ## Open & run
 1. Unzip into `P:\Android\Projects\Sudoku`.
