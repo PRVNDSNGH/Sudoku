@@ -19,6 +19,19 @@ data class Cell(
     val notes: Int = 0,
 )
 
+enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Day"), DARK("Night") }
+
+data class Settings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val sound: Boolean = true,
+    val showTimer: Boolean = true,
+    val mistakeLimit: Boolean = true,
+    val showWrong: Boolean = true,
+    val highlightPeers: Boolean = true,
+    val highlightSame: Boolean = true,
+    val autoRemoveNotes: Boolean = true,
+)
+
 enum class GameStatus { PLAYING, WON, LOST }
 
 data class GameUiState(
@@ -40,4 +53,6 @@ data class GameUiState(
     val bestTimes: Map<Difficulty, Long> = emptyMap(),
     val wins: Map<Difficulty, Int> = emptyMap(),
     val justUnlocked: Difficulty? = null,
+    val settings: Settings = Settings(),
+    val showSettings: Boolean = false,
 )

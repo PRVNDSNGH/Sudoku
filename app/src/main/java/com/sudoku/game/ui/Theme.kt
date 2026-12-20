@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import com.sudoku.game.game.ThemeMode
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF3F51B5),
@@ -44,7 +45,12 @@ fun difficultyColor(index: Int): Color = when (index) {
 }
 
 @Composable
-fun SudokuTheme(content: @Composable () -> Unit) {
-    val scheme = if (isSystemInDarkTheme()) DarkColors else LightColors
+fun SudokuTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () -> Unit) {
+    val dark = when (mode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val scheme = if (dark) DarkColors else LightColors
     MaterialTheme(colorScheme = scheme, content = content)
 }

@@ -1,6 +1,8 @@
 package com.sudoku.game.game
 
 import android.app.Application
+import android.media.AudioManager
+import android.media.ToneGenerator
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -16,13 +18,13 @@ import kotlinx.coroutines.withContext
 class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = GameStore(app)
-    private val _state = MutableStateFlow(GameUiState(bestTimes = store.bestTimes(), wins = store.wins()))
+    private val _state = MutableStateFlow(GameUiState(bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings()))
     val state: StateFlow<GameUiState> = _state.asStateFlow()
 
     private val history = ArrayDeque<List<Cell>>()
 
     init {
-        store.load()?.let { saved -> _state.value = saved.copy(bestTimes = store.bestTimes(), wins = store.wins()) }
+        store.load()?.let { saved -> _state.value = saved.copy(bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings()) }
 
         // Game clock: ticks only while a game is on screen, unpaused and unfinished.
         viewModelScope.launch {
@@ -52,6 +54,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 solution = p.solution.toList(),
                 bestTimes = _state.value.bestTimes,
                 wins = _state.value.wins,
+                settings = _state.value.settings,
             )
             store.save(_state.value)
         }
@@ -64,6 +67,32 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun backToMenu() {
         store.save(_state.value)
         _state.update { it.copy(inGame = false) }
+    }
+
+    fun openSettings() = _state.update { it.copy(showSettings = true) }
+    fun closeSettings() = _state.update { it.copy(showSettings = false) }
+
+    fun updateSettings(change: (Settings) -> Settings) {
+        val updated = change(_state.value.settings)
+        store.saveSettings(updated)
+        _state.update { it.copy(settings = updated) }
+    }
+
+    // ---- Sound ----
+
+    private var tone: ToneGenerator? = null
+
+    private fun beep(kind: Int, ms: Int) {
+        if (!_state.value.settings.sound) return
+        runCatching {
+            val t = tone ?: ToneGenerator(AudioManager.STREAM_MUSIC, 60).also { tone = it }
+            t.startTone(kind, ms)
+        }
+    }
+
+    override fun onCleared() {
+        tone?.release()
+        tone = null
     }
 
     fun pause() = _state.update { it.copy(paused = true) }
@@ -106,7 +135,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         val cells = s.cells.toMutableList()
         cells[sel] = Cell(value = n)
         var mistakes = s.mistakes
-        if (n == s.solution[sel]) clearPeerNotes(cells, sel, n) else mistakes++
+        if (n == s.solution[sel]) {
+            if (s.settings.autoRemoveNotes) clearPeerNotes(cells, sel, n)
+            beep(ToneGenerator.TONE_PROP_BEEP, 60)
+        } else {
+            mistakes++
+            beep(ToneGenerator.TONE_PROP_NACK, 150)
+        }
         pushHistory(s.cells)
         commit(cells, mistakes = mistakes, hintsLeft = s.hintsLeft, selected = sel)
     }
@@ -140,7 +175,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         }
         val cells = s.cells.toMutableList()
         cells[target] = Cell(value = s.solution[target], given = true)
-        clearPeerNotes(cells, target, s.solution[target])
+        if (s.settings.autoRemoveNotes) clearPeerNotes(cells, target, s.solution[target])
         pushHistory(s.cells)
         commit(cells, mistakes = s.mistakes, hintsLeft = s.hintsLeft - 1, selected = target)
     }
@@ -152,7 +187,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         val solved = cells.indices.all { cells[it].value == s.solution[it] }
         val status = when {
             solved -> GameStatus.WON
-            mistakes >= MAX_MISTAKES -> GameStatus.LOST
+            s.settings.mistakeLimit && mistakes >= MAX_MISTAKES -> GameStatus.LOST
             else -> GameStatus.PLAYING
         }
 
@@ -169,6 +204,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
         var wins = s.wins
         var justUnlocked: Difficulty? = null
+        if (status == GameStatus.WON) beep(ToneGenerator.TONE_CDMA_CONFIRM, 400)
         if (status == GameStatus.WON) {
             val before = isNextUnlocked(s.difficulty, wins)
             val count = (wins[s.difficulty] ?: 0) + 1

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -78,12 +79,14 @@ import com.sudoku.game.game.isPeer
 @Composable
 fun SudokuApp(vm: GameViewModel) {
     val state by vm.state.collectAsState()
-    BackHandler(enabled = state.inGame) { vm.backToMenu() }
+    BackHandler(enabled = state.showSettings) { vm.closeSettings() }
+    BackHandler(enabled = state.inGame && !state.showSettings) { vm.backToMenu() }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             when {
                 state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.showSettings -> SettingsScreen(state.settings, vm)
                 state.inGame -> GameScreen(state, vm)
                 else -> MenuScreen(state, vm)
             }
@@ -95,6 +98,16 @@ fun SudokuApp(vm: GameViewModel) {
 
 @Composable
 private fun MenuScreen(state: GameUiState, vm: GameViewModel) {
+    Box(Modifier.fillMaxSize()) {
+        MenuContent(state, vm)
+        IconButton(onClick = vm::openSettings, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+            Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MenuContent(state: GameUiState, vm: GameViewModel) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.widthIn(max = 480.dp).fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
@@ -286,12 +299,14 @@ private fun TopBar(state: GameUiState, vm: GameViewModel) {
                 color = difficultyColor(state.difficulty.ordinal),
             )
             Text(
-                "Mistakes ${state.mistakes}/$MAX_MISTAKES",
+                if (state.settings.mistakeLimit) "Mistakes ${state.mistakes}/$MAX_MISTAKES" else "Mistakes ${state.mistakes}",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (state.mistakes > 0) colors.error else colors.onSurfaceVariant,
             )
         }
-        Text(formatTime(state.elapsed), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
+        if (state.settings.showTimer) {
+            Text(formatTime(state.elapsed), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
+        }
         IconButton(onClick = { if (state.paused) vm.resume() else vm.pause() }) {
             Icon(
                 if (state.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
@@ -368,13 +383,14 @@ private fun CellView(
 ) {
     val colors = MaterialTheme.colorScheme
     val sel = state.selected
-    val wrong = cell.value != 0 && !cell.given && cell.value != state.solution[index]
+    val st = state.settings
+    val wrong = st.showWrong && cell.value != 0 && !cell.given && cell.value != state.solution[index]
 
     val background = when {
         index == sel -> colors.primary.copy(alpha = 0.32f)
         wrong -> colors.error.copy(alpha = 0.14f)
-        selectedValue != 0 && cell.value == selectedValue -> colors.primary.copy(alpha = 0.18f)
-        sel >= 0 && isPeer(sel, index) -> colors.primary.copy(alpha = 0.07f)
+        st.highlightSame && selectedValue != 0 && cell.value == selectedValue -> colors.primary.copy(alpha = 0.18f)
+        st.highlightPeers && sel >= 0 && isPeer(sel, index) -> colors.primary.copy(alpha = 0.07f)
         else -> Color.Transparent
     }
 
