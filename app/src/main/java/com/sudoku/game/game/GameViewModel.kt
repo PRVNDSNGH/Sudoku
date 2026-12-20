@@ -18,13 +18,13 @@ import kotlinx.coroutines.withContext
 class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = GameStore(app)
-    private val _state = MutableStateFlow(GameUiState(bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings()))
+    private val _state = MutableStateFlow(GameUiState(bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings(), stats = store.stats()))
     val state: StateFlow<GameUiState> = _state.asStateFlow()
 
     private val history = ArrayDeque<List<Cell>>()
 
     init {
-        store.load()?.let { saved -> _state.value = saved.copy(bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings()) }
+        store.load()?.let { saved -> _state.value = saved.copy(bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings(), stats = store.stats()) }
 
         // Game clock: ticks only while a game is on screen, unpaused and unfinished.
         viewModelScope.launch {
@@ -55,6 +55,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 bestTimes = _state.value.bestTimes,
                 wins = _state.value.wins,
                 settings = _state.value.settings,
+                stats = _state.value.stats,
             )
             store.save(_state.value)
         }
@@ -68,6 +69,9 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         store.save(_state.value)
         _state.update { it.copy(inGame = false) }
     }
+
+    fun openStats() = _state.update { it.copy(showStats = true) }
+    fun closeStats() = _state.update { it.copy(showStats = false) }
 
     fun openSettings() = _state.update { it.copy(showSettings = true) }
     fun closeSettings() = _state.update { it.copy(showSettings = false) }
@@ -202,6 +206,21 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
+        var stats = s.stats
+        if (status == GameStatus.WON) {
+            val streak = stats.streak + 1
+            stats = stats.copy(
+                won = stats.won + 1,
+                flawless = stats.flawless + if (mistakes == 0) 1 else 0,
+                totalSeconds = stats.totalSeconds + s.elapsed,
+                streak = streak,
+                bestStreak = maxOf(stats.bestStreak, streak),
+            )
+            store.saveStats(stats)
+        } else if (status == GameStatus.LOST) {
+            stats = stats.copy(lost = stats.lost + 1, streak = 0)
+            store.saveStats(stats)
+        }
         var wins = s.wins
         var justUnlocked: Difficulty? = null
         if (status == GameStatus.WON) beep(ToneGenerator.TONE_CDMA_CONFIRM, 400)
@@ -216,6 +235,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
         _state.update {
             it.copy(
+                stats = stats,
                 wins = wins,
                 justUnlocked = justUnlocked,
                 cells = cells,

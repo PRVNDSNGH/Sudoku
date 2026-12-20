@@ -60,6 +60,22 @@ class GameStore(context: Context) {
         prefs.edit().putInt("wins_${d.name}", count).apply()
     }
 
+    fun stats() = Stats(
+        won = prefs.getInt("st_won", 0),
+        lost = prefs.getInt("st_lost", 0),
+        flawless = prefs.getInt("st_flawless", 0),
+        totalSeconds = prefs.getLong("st_seconds", 0),
+        streak = prefs.getInt("st_streak", 0),
+        bestStreak = prefs.getInt("st_best_streak", 0),
+    )
+
+    fun saveStats(s: Stats) {
+        prefs.edit()
+            .putInt("st_won", s.won).putInt("st_lost", s.lost).putInt("st_flawless", s.flawless)
+            .putLong("st_seconds", s.totalSeconds).putInt("st_streak", s.streak).putInt("st_best_streak", s.bestStreak)
+            .apply()
+    }
+
     fun settings(): Settings {
         val d = Settings()
         return Settings(

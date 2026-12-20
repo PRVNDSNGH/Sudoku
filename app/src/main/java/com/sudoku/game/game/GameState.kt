@@ -32,6 +32,17 @@ data class Settings(
     val autoRemoveNotes: Boolean = true,
 )
 
+data class Stats(
+    val won: Int = 0,
+    val lost: Int = 0,
+    val flawless: Int = 0,
+    val totalSeconds: Long = 0,
+    val streak: Int = 0,
+    val bestStreak: Int = 0,
+) {
+    val averageSeconds: Long get() = if (won == 0) 0 else totalSeconds / won
+}
+
 enum class GameStatus { PLAYING, WON, LOST }
 
 data class GameUiState(
@@ -55,4 +66,6 @@ data class GameUiState(
     val justUnlocked: Difficulty? = null,
     val settings: Settings = Settings(),
     val showSettings: Boolean = false,
+    val showStats: Boolean = false,
+    val stats: Stats = Stats(),
 )
