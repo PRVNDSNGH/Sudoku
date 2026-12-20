@@ -54,6 +54,12 @@ class GameStore(context: Context) {
         prefs.edit().putLong("best_${d.name}", seconds).apply()
     }
 
+    fun wins(): Map<Difficulty, Int> = Difficulty.entries.associateWith { prefs.getInt("wins_${it.name}", 0) }
+
+    fun setWins(d: Difficulty, count: Int) {
+        prefs.edit().putInt("wins_${d.name}", count).apply()
+    }
+
     private companion object {
         const val KEY_HAS_GAME = "has_game"
         const val KEY_DIFFICULTY = "difficulty"

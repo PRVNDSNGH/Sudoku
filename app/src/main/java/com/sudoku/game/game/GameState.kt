@@ -3,6 +3,15 @@ package com.sudoku.game.game
 const val MAX_MISTAKES = 3
 const val MAX_HINTS = 3
 
+/** Wins needed on a difficulty to unlock the next one. */
+const val WINS_TO_UNLOCK = 3
+
+/** Easy is always open; every other level needs [WINS_TO_UNLOCK] wins on the previous one. */
+fun isUnlocked(d: Difficulty, wins: Map<Difficulty, Int>): Boolean {
+    val prev = Difficulty.entries.getOrNull(d.ordinal - 1) ?: return true
+    return (wins[prev] ?: 0) >= WINS_TO_UNLOCK
+}
+
 /** One board cell. [notes] is a bitmask: bit n set means pencil mark n. */
 data class Cell(
     val value: Int = 0,
@@ -29,4 +38,6 @@ data class GameUiState(
     val canUndo: Boolean = false,
     val newRecord: Boolean = false,
     val bestTimes: Map<Difficulty, Long> = emptyMap(),
+    val wins: Map<Difficulty, Int> = emptyMap(),
+    val justUnlocked: Difficulty? = null,
 )

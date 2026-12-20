@@ -16,13 +16,13 @@ import kotlinx.coroutines.withContext
 class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = GameStore(app)
-    private val _state = MutableStateFlow(GameUiState(bestTimes = store.bestTimes()))
+    private val _state = MutableStateFlow(GameUiState(bestTimes = store.bestTimes(), wins = store.wins()))
     val state: StateFlow<GameUiState> = _state.asStateFlow()
 
     private val history = ArrayDeque<List<Cell>>()
 
     init {
-        store.load()?.let { saved -> _state.value = saved.copy(bestTimes = store.bestTimes()) }
+        store.load()?.let { saved -> _state.value = saved.copy(bestTimes = store.bestTimes(), wins = store.wins()) }
 
         // Game clock: ticks only while a game is on screen, unpaused and unfinished.
         viewModelScope.launch {
@@ -39,6 +39,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Navigation ----
 
     fun newGame(difficulty: Difficulty) {
+        if (!isUnlocked(difficulty, _state.value.wins)) return
         _state.update { it.copy(inGame = true, loading = true) }
         viewModelScope.launch {
             val p = withContext(Dispatchers.Default) { SudokuGenerator.generate(difficulty) }
@@ -50,6 +51,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 cells = p.puzzle.map { Cell(value = it, given = it != 0) },
                 solution = p.solution.toList(),
                 bestTimes = _state.value.bestTimes,
+                wins = _state.value.wins,
             )
             store.save(_state.value)
         }
@@ -165,8 +167,21 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
+        var wins = s.wins
+        var justUnlocked: Difficulty? = null
+        if (status == GameStatus.WON) {
+            val before = isNextUnlocked(s.difficulty, wins)
+            val count = (wins[s.difficulty] ?: 0) + 1
+            store.setWins(s.difficulty, count)
+            wins = wins + (s.difficulty to count)
+            val next = Difficulty.entries.getOrNull(s.difficulty.ordinal + 1)
+            if (next != null && !before && isUnlocked(next, wins)) justUnlocked = next
+        }
+
         _state.update {
             it.copy(
+                wins = wins,
+                justUnlocked = justUnlocked,
                 cells = cells,
                 mistakes = mistakes,
                 hintsLeft = hintsLeft,
@@ -179,6 +194,11 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         store.save(_state.value)
+    }
+
+    private fun isNextUnlocked(d: Difficulty, wins: Map<Difficulty, Int>): Boolean {
+        val next = Difficulty.entries.getOrNull(d.ordinal + 1) ?: return true
+        return isUnlocked(next, wins)
     }
 
     private fun clearPeerNotes(cells: MutableList<Cell>, index: Int, n: Int) {
