@@ -63,7 +63,12 @@ object Reminders {
         )
         if (!on) return alarms.cancel(intent)
         val at = nextReminder(LocalDateTime.now(), minutes).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent) // at most an hour late
+        } else {
+            // Older versions may delay that call by most of the time left until the alarm, so give a limit.
+            alarms.setWindow(AlarmManager.RTC_WAKEUP, at, 15 * 60_000L, intent)
+        }
     }
 
     @SuppressLint("MissingPermission") // checked by canNotify

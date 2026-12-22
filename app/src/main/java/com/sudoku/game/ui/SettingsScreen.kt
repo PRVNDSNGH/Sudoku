@@ -146,7 +146,7 @@ private fun PaletteSwatch(p: Palette, dark: Boolean, selected: Boolean, owned: B
     val scheme = paletteColors(p, dark)
     val outline = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
     Column(
-        Modifier.width(68.dp).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(4.dp),
+        Modifier.widthIn(min = 68.dp).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
