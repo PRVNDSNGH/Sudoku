@@ -26,6 +26,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        vm.refreshToday() // the date may have changed while the app was away
+    }
+
     override fun onPause() {
         super.onPause()
         vm.onAppBackground() // auto-pause the clock and save progress

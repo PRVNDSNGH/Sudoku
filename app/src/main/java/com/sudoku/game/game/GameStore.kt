@@ -2,48 +2,80 @@ package com.sudoku.game.game
 
 import android.content.Context
 
-/** Saves the game in progress and best times so a game survives closing the app. */
+/** A saved game with its undo and redo steps. */
+class SavedGame(val state: GameUiState, val undo: List<Move>, val redo: List<Move>)
+
+/** Saves the unfinished game of each mode, best times, totals and settings. */
 class GameStore(context: Context) {
     private val prefs = context.getSharedPreferences("sudoku", Context.MODE_PRIVATE)
 
-    fun save(s: GameUiState) {
-        if (!s.hasGame || s.status != GameStatus.PLAYING) {
-            clearGame()
-            return
-        }
+    /** Classic uses the keys from before modes existed, so older saved games still load. */
+    private fun slot(mode: GameMode) = if (mode == GameMode.CLASSIC) "" else "${mode.name.lowercase()}_"
+
+    fun save(s: GameUiState, undo: List<Move>, redo: List<Move>) {
+        val k = slot(s.mode)
         prefs.edit()
-            .putBoolean(KEY_HAS_GAME, true)
-            .putString(KEY_DIFFICULTY, s.difficulty.name)
-            .putString(KEY_VALUES, s.cells.joinToString("") { it.value.toString() })
-            .putString(KEY_GIVENS, s.cells.joinToString("") { if (it.given) "1" else "0" })
-            .putString(KEY_NOTES, s.cells.joinToString(",") { it.notes.toString() })
-            .putString(KEY_SOLUTION, s.solution.joinToString(""))
-            .putInt(KEY_MISTAKES, s.mistakes)
-            .putInt(KEY_HINTS, s.hintsLeft)
-            .putLong(KEY_ELAPSED, s.elapsed)
+            .putBoolean(k + KEY_HAS_GAME, true)
+            .putString(k + KEY_DIFFICULTY, s.difficulty.name)
+            .putString(k + KEY_VALUES, s.cells.joinToString("") { it.value.toString() })
+            .putString(k + KEY_GIVENS, s.cells.joinToString("") { if (it.given) "1" else "0" })
+            .putString(k + KEY_NOTES, s.cells.joinToString(",") { it.notes.toString() })
+            .putString(k + KEY_SOLUTION, s.solution.joinToString(""))
+            .putInt(k + KEY_MISTAKES, s.mistakes)
+            .putInt(k + KEY_HINTS, s.hintsLeft)
+            .putLong(k + KEY_ELAPSED, s.elapsed)
+            .putInt(k + KEY_SELECTED, s.selected)
+            .putBoolean(k + KEY_NOTES_MODE, s.notesMode)
+            .putLong(k + KEY_DAILY_DATE, s.dailyDate)
+            .putString(k + KEY_UNDO, Move.encode(undo))
+            .putString(k + KEY_REDO, Move.encode(redo))
             .apply()
     }
 
-    fun load(): GameUiState? = runCatching {
-        if (!prefs.getBoolean(KEY_HAS_GAME, false)) return null
-        val values = prefs.getString(KEY_VALUES, null)!!
-        val givens = prefs.getString(KEY_GIVENS, null)!!
-        val notes = prefs.getString(KEY_NOTES, null)!!.split(",").map { it.toInt() }
-        val solution = prefs.getString(KEY_SOLUTION, null)!!
+    fun load(mode: GameMode): SavedGame? = runCatching {
+        val k = slot(mode)
+        if (!prefs.getBoolean(k + KEY_HAS_GAME, false)) return null
+        val values = prefs.getString(k + KEY_VALUES, null)!!
+        val givens = prefs.getString(k + KEY_GIVENS, null)!!
+        val notes = prefs.getString(k + KEY_NOTES, null)!!.split(",").map { it.toInt() }
+        val solution = prefs.getString(k + KEY_SOLUTION, null)!!
         require(values.length == 81 && givens.length == 81 && notes.size == 81 && solution.length == 81)
-        GameUiState(
-            hasGame = true,
-            difficulty = Difficulty.valueOf(prefs.getString(KEY_DIFFICULTY, null)!!),
-            cells = List(81) { Cell(values[it].digitToInt(), givens[it] == '1', notes[it]) },
-            solution = solution.map { it.digitToInt() },
-            mistakes = prefs.getInt(KEY_MISTAKES, 0),
-            hintsLeft = prefs.getInt(KEY_HINTS, MAX_HINTS),
-            elapsed = prefs.getLong(KEY_ELAPSED, 0),
+        val undo = Move.decode(prefs.getString(k + KEY_UNDO, "")!!)
+        val redo = Move.decode(prefs.getString(k + KEY_REDO, "")!!)
+        SavedGame(
+            GameUiState(
+                mode = mode,
+                dailyDate = prefs.getLong(k + KEY_DAILY_DATE, NO_DATE),
+                difficulty = Difficulty.valueOf(prefs.getString(k + KEY_DIFFICULTY, null)!!),
+                cells = List(81) { Cell(values[it].digitToInt(), givens[it] == '1', notes[it]) },
+                solution = solution.map { it.digitToInt() },
+                selected = prefs.getInt(k + KEY_SELECTED, -1),
+                notesMode = prefs.getBoolean(k + KEY_NOTES_MODE, false),
+                mistakes = prefs.getInt(k + KEY_MISTAKES, 0),
+                hintsLeft = prefs.getInt(k + KEY_HINTS, MAX_HINTS),
+                elapsed = prefs.getLong(k + KEY_ELAPSED, 0),
+                canUndo = undo.isNotEmpty(),
+                canRedo = redo.isNotEmpty(),
+            ),
+            undo,
+            redo,
         )
     }.getOrNull()
 
-    fun clearGame() {
-        prefs.edit().putBoolean(KEY_HAS_GAME, false).apply()
+    fun saves(): Map<GameMode, SaveInfo> = GameMode.entries.mapNotNull { mode ->
+        load(mode)?.state?.let { mode to SaveInfo(it.difficulty, it.elapsed, it.dailyDate) }
+    }.toMap()
+
+    fun clear(mode: GameMode) {
+        prefs.edit().putBoolean(slot(mode) + KEY_HAS_GAME, false).apply()
+    }
+
+    /** First day this version ran. Challenges before it do not count as missed. */
+    fun dailySince(today: Long): Long {
+        val saved = prefs.getLong("daily_since", NO_DATE)
+        if (saved != NO_DATE) return saved
+        prefs.edit().putLong("daily_since", today).apply()
+        return today
     }
 
     fun bestTimes(): Map<Difficulty, Long> = Difficulty.entries.mapNotNull { d ->
@@ -81,6 +113,7 @@ class GameStore(context: Context) {
         return Settings(
             themeMode = runCatching { ThemeMode.valueOf(prefs.getString("set_theme", null)!!) }.getOrDefault(d.themeMode),
             sound = prefs.getBoolean("set_sound", d.sound),
+            haptics = prefs.getBoolean("set_haptics", d.haptics),
             showTimer = prefs.getBoolean("set_timer", d.showTimer),
             mistakeLimit = prefs.getBoolean("set_limit", d.mistakeLimit),
             showWrong = prefs.getBoolean("set_wrong", d.showWrong),
@@ -94,6 +127,7 @@ class GameStore(context: Context) {
         prefs.edit()
             .putString("set_theme", s.themeMode.name)
             .putBoolean("set_sound", s.sound)
+            .putBoolean("set_haptics", s.haptics)
             .putBoolean("set_timer", s.showTimer)
             .putBoolean("set_limit", s.mistakeLimit)
             .putBoolean("set_wrong", s.showWrong)
@@ -113,5 +147,10 @@ class GameStore(context: Context) {
         const val KEY_MISTAKES = "mistakes"
         const val KEY_HINTS = "hints"
         const val KEY_ELAPSED = "elapsed"
+        const val KEY_SELECTED = "selected"
+        const val KEY_NOTES_MODE = "notes_mode"
+        const val KEY_DAILY_DATE = "date"
+        const val KEY_UNDO = "undo"
+        const val KEY_REDO = "redo"
     }
 }

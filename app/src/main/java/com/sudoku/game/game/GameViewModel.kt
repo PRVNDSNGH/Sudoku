@@ -5,33 +5,52 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Vibration the screen should play. */
+enum class Haptic { TAP, ERROR, WIN }
+
 class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = GameStore(app)
-    private val _state = MutableStateFlow(GameUiState(bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings(), stats = store.stats()))
+    private val db = HistoryDb(app)
+
+    /** Today's local date. The day changes at the device's midnight. Replaced in tests. */
+    internal var clock: () -> Long = { LocalDate.now().toEpochDay() }
+
+    private val _state = MutableStateFlow(
+        GameUiState(
+            bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings(), stats = store.stats(),
+            history = db.all(), saves = store.saves(), today = clock(), dailySince = store.dailySince(clock()),
+        ),
+    )
     val state: StateFlow<GameUiState> = _state.asStateFlow()
 
-    private val history = ArrayDeque<List<Cell>>()
+    private val undoStack = ArrayDeque<Move>()
+    private val redoStack = ArrayDeque<Move>()
+    private var generating: Job? = null
 
     init {
-        store.load()?.let { saved -> _state.value = saved.copy(bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings(), stats = store.stats()) }
-
         // Game clock: ticks only while a game is on screen, unpaused and unfinished.
         viewModelScope.launch {
             while (isActive) {
                 delay(1000)
+                refreshToday()
                 val s = _state.value
-                if (s.inGame && !s.paused && !s.loading && s.status == GameStatus.PLAYING) {
+                if (s.inGame && !s.paused && !s.loading && s.status == GameStatus.PLAYING && s.mode != GameMode.ZEN) {
                     _state.update { it.copy(elapsed = it.elapsed + 1) }
                 }
             }
@@ -40,35 +59,97 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Navigation ----
 
-    fun newGame(difficulty: Difficulty) {
-        if (!isUnlocked(difficulty, _state.value.wins)) return
-        _state.update { it.copy(inGame = true, loading = true) }
-        viewModelScope.launch {
-            val p = withContext(Dispatchers.Default) { SudokuGenerator.generate(difficulty) }
-            history.clear()
-            _state.value = GameUiState(
-                inGame = true,
-                hasGame = true,
-                difficulty = difficulty,
-                cells = p.puzzle.map { Cell(value = it, given = it != 0) },
-                solution = p.solution.toList(),
-                bestTimes = _state.value.bestTimes,
-                wins = _state.value.wins,
-                settings = _state.value.settings,
-                stats = _state.value.stats,
-            )
-            store.save(_state.value)
+    fun newGame(mode: GameMode, difficulty: Difficulty) {
+        if (mode == GameMode.DAILY || !isUnlocked(difficulty, _state.value.wins)) return
+        start(mode, difficulty, NO_DATE) { SudokuGenerator.generate(difficulty) }
+    }
+
+    /** Resumes today's challenge, or starts it. Does nothing once it has been completed. */
+    fun playDaily() {
+        refreshToday()
+        val s = _state.value
+        val today = s.today
+        if (today in completedDailies(s.history)) return
+        if (s.saves[GameMode.DAILY]?.dailyDate == today) {
+            continueGame(GameMode.DAILY)
+        } else {
+            start(GameMode.DAILY, dailyDifficulty(today), today) { dailyPuzzle(today) }
         }
     }
 
-    fun continueGame() {
-        _state.update { it.copy(inGame = true, paused = false) }
+    /** A new game like the one on screen. A lost challenge starts over with the same puzzle. */
+    fun playAgain() {
+        val s = _state.value
+        when (s.mode) {
+            GameMode.DAILY -> start(GameMode.DAILY, s.difficulty, s.dailyDate) { dailyPuzzle(s.dailyDate) }
+            else -> newGame(s.mode, s.difficulty)
+        }
+    }
+
+    /** Leaves a completed challenge for the calendar. */
+    fun finishDaily() {
+        backToMenu()
+        openCalendar()
+    }
+
+    private fun start(mode: GameMode, difficulty: Difficulty, date: Long, generate: () -> Puzzle) {
+        if (_state.value.loading) return
+        _state.update { it.blank().copy(inGame = true, loading = true) }
+        generating = viewModelScope.launch {
+            val p = withContext(Dispatchers.Default) { generate() }
+            undoStack.clear()
+            redoStack.clear()
+            _state.update {
+                it.blank().copy(
+                    inGame = true,
+                    paused = it.paused, // the app may have gone to the background meanwhile
+                    mode = mode,
+                    dailyDate = date,
+                    difficulty = difficulty,
+                    cells = p.puzzle.map { v -> Cell(value = v, given = v != 0) },
+                    solution = p.solution.toList(),
+                )
+            }
+            persist()
+        }
+    }
+
+    fun continueGame(mode: GameMode) {
+        val saved = store.load(mode) ?: return
+        undoStack.clear()
+        undoStack.addAll(saved.undo)
+        redoStack.clear()
+        redoStack.addAll(saved.redo)
+        val g = saved.state
+        _state.update {
+            it.blank().copy(
+                inGame = true, mode = g.mode, dailyDate = g.dailyDate, difficulty = g.difficulty,
+                cells = g.cells, solution = g.solution, selected = g.selected, notesMode = g.notesMode,
+                mistakes = g.mistakes, hintsLeft = g.hintsLeft, elapsed = g.elapsed,
+                canUndo = g.canUndo, canRedo = g.canRedo,
+            )
+        }
     }
 
     fun backToMenu() {
-        store.save(_state.value)
-        _state.update { it.copy(inGame = false) }
+        generating?.cancel()
+        persist()
+        _state.update { it.blank().copy(saves = store.saves()) }
     }
+
+    /** Saves the game on screen, if there is an unfinished one. */
+    private fun persist() {
+        val s = _state.value
+        if (s.inGame && !s.loading && s.status == GameStatus.PLAYING) store.save(s, undoStack, redoStack)
+    }
+
+    fun refreshToday() {
+        val today = clock()
+        if (today != _state.value.today) _state.update { it.copy(today = today) }
+    }
+
+    fun openCalendar() = _state.update { it.copy(showCalendar = true) }
+    fun closeCalendar() = _state.update { it.copy(showCalendar = false) }
 
     fun openStats() = _state.update { it.copy(showStats = true) }
     fun closeStats() = _state.update { it.copy(showStats = false) }
@@ -82,7 +163,14 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(settings = updated) }
     }
 
-    // ---- Sound ----
+    // ---- Sound and vibration ----
+
+    private val _haptics = MutableSharedFlow<Haptic>(extraBufferCapacity = 4)
+    val haptics: SharedFlow<Haptic> = _haptics.asSharedFlow()
+
+    private fun vibrate(kind: Haptic) {
+        if (_state.value.settings.haptics) _haptics.tryEmit(kind)
+    }
 
     private var tone: ToneGenerator? = null
 
@@ -97,6 +185,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         tone?.release()
         tone = null
+        db.close()
     }
 
     fun pause() = _state.update { it.copy(paused = true) }
@@ -105,19 +194,22 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun onAppBackground() {
         val s = _state.value
         if (s.inGame && s.status == GameStatus.PLAYING) _state.update { it.copy(paused = true) }
-        store.save(_state.value)
+        persist()
     }
 
     // ---- Play ----
 
     private val playable: Boolean
-        get() = _state.value.let { it.status == GameStatus.PLAYING && !it.paused && !it.loading }
+        get() = _state.value.let { it.inGame && it.status == GameStatus.PLAYING && !it.paused && !it.loading }
 
     fun select(index: Int) {
         if (playable) _state.update { it.copy(selected = index) }
     }
 
-    fun toggleNotes() = _state.update { it.copy(notesMode = !it.notesMode) }
+    fun toggleNotes() {
+        _state.update { it.copy(notesMode = !it.notesMode) }
+        persist()
+    }
 
     fun input(n: Int) {
         val s = _state.value
@@ -130,8 +222,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             if (cell.value != 0) return
             val cells = s.cells.toMutableList()
             cells[sel] = cell.copy(notes = cell.notes xor (1 shl n))
-            pushHistory(s.cells)
-            _state.update { it.copy(cells = cells, canUndo = true) }
+            vibrate(Haptic.TAP)
+            applyMove(s.cells, cells)
             return
         }
 
@@ -142,11 +234,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         if (n == s.solution[sel]) {
             if (s.settings.autoRemoveNotes) clearPeerNotes(cells, sel, n)
             beep(ToneGenerator.TONE_PROP_BEEP, 60)
+            vibrate(Haptic.TAP)
         } else {
             mistakes++
             beep(ToneGenerator.TONE_PROP_NACK, 150)
+            vibrate(Haptic.ERROR)
         }
-        pushHistory(s.cells)
+        record(s.cells, cells)
         commit(cells, mistakes = mistakes, hintsLeft = s.hintsLeft, selected = sel)
     }
 
@@ -158,14 +252,34 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         if (cell.given || (cell.value == 0 && cell.notes == 0)) return
         val cells = s.cells.toMutableList()
         cells[sel] = Cell()
-        pushHistory(s.cells)
-        _state.update { it.copy(cells = cells, canUndo = true) }
+        applyMove(s.cells, cells)
+    }
+
+    /** Fills every empty cell with the digits its row, column and box still allow. */
+    fun autoNotes() {
+        val s = _state.value
+        if (!playable) return
+        val values = IntArray(81) { s.cells[it].value }
+        val cells = s.cells.mapIndexed { i, c ->
+            if (c.value == 0) c.copy(notes = LogicalSolver.candidates(values, i)) else c
+        }
+        if (cells == s.cells) return
+        vibrate(Haptic.TAP)
+        applyMove(s.cells, cells)
     }
 
     fun undo() {
         if (!playable) return
-        val previous = history.removeLastOrNull() ?: return
-        _state.update { it.copy(cells = previous, canUndo = history.isNotEmpty()) }
+        val move = undoStack.removeLastOrNull() ?: return
+        redoStack.addLast(move)
+        showBoard(move.undo(_state.value.cells))
+    }
+
+    fun redo() {
+        if (!playable) return
+        val move = redoStack.removeLastOrNull() ?: return
+        undoStack.addLast(move)
+        showBoard(move.redo(_state.value.cells))
     }
 
     fun hint() {
@@ -180,81 +294,120 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         val cells = s.cells.toMutableList()
         cells[target] = Cell(value = s.solution[target], given = true)
         if (s.settings.autoRemoveNotes) clearPeerNotes(cells, target, s.solution[target])
-        pushHistory(s.cells)
+        record(s.cells, cells)
         commit(cells, mistakes = s.mistakes, hintsLeft = s.hintsLeft - 1, selected = target)
     }
 
     // ---- Helpers ----
+
+    private fun record(before: List<Cell>, after: List<Cell>) {
+        undoStack.addLast(Move.between(before, after))
+        redoStack.clear()
+    }
+
+    private fun showBoard(cells: List<Cell>) {
+        _state.update { it.copy(cells = cells, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty()) }
+        persist()
+    }
+
+    /** For moves that cannot end the game: notes and erasing. */
+    private fun applyMove(before: List<Cell>, after: List<Cell>) {
+        record(before, after)
+        showBoard(after)
+    }
 
     private fun commit(cells: List<Cell>, mistakes: Int, hintsLeft: Int, selected: Int) {
         val s = _state.value
         val solved = cells.indices.all { cells[it].value == s.solution[it] }
         val status = when {
             solved -> GameStatus.WON
-            s.settings.mistakeLimit && mistakes >= MAX_MISTAKES -> GameStatus.LOST
+            s.mistakesLimited && mistakes >= MAX_MISTAKES -> GameStatus.LOST
             else -> GameStatus.PLAYING
         }
-
-        var bestTimes = s.bestTimes
-        var newRecord = false
-        if (status == GameStatus.WON) {
-            val prev = bestTimes[s.difficulty]
-            if (prev == null || s.elapsed < prev) {
-                newRecord = true
-                store.setBest(s.difficulty, s.elapsed)
-                bestTimes = bestTimes + (s.difficulty to s.elapsed)
-            }
-        }
-
-        var stats = s.stats
-        if (status == GameStatus.WON) {
-            val streak = stats.streak + 1
-            stats = stats.copy(
-                won = stats.won + 1,
-                flawless = stats.flawless + if (mistakes == 0) 1 else 0,
-                totalSeconds = stats.totalSeconds + s.elapsed,
-                streak = streak,
-                bestStreak = maxOf(stats.bestStreak, streak),
-            )
-            store.saveStats(stats)
-        } else if (status == GameStatus.LOST) {
-            stats = stats.copy(lost = stats.lost + 1, streak = 0)
-            store.saveStats(stats)
-        }
-        var wins = s.wins
-        var justUnlocked: Difficulty? = null
-        if (status == GameStatus.WON) beep(ToneGenerator.TONE_CDMA_CONFIRM, 400)
-        if (status == GameStatus.WON) {
-            val before = isNextUnlocked(s.difficulty, wins)
-            val count = (wins[s.difficulty] ?: 0) + 1
-            store.setWins(s.difficulty, count)
-            wins = wins + (s.difficulty to count)
-            val next = Difficulty.entries.getOrNull(s.difficulty.ordinal + 1)
-            if (next != null && !before && isUnlocked(next, wins)) justUnlocked = next
-        }
-
         _state.update {
             it.copy(
-                stats = stats,
-                wins = wins,
-                justUnlocked = justUnlocked,
                 cells = cells,
                 mistakes = mistakes,
                 hintsLeft = hintsLeft,
                 selected = selected,
                 status = status,
-                canUndo = status == GameStatus.PLAYING && history.isNotEmpty(),
-                hasGame = status == GameStatus.PLAYING,
-                newRecord = newRecord,
-                bestTimes = bestTimes,
+                canUndo = status == GameStatus.PLAYING,
+                canRedo = false,
             )
         }
-        store.save(_state.value)
+        if (status == GameStatus.PLAYING) persist() else finish()
     }
 
-    private fun isNextUnlocked(d: Difficulty, wins: Map<Difficulty, Int>): Boolean {
-        val next = Difficulty.entries.getOrNull(d.ordinal + 1) ?: return true
-        return isUnlocked(next, wins)
+    /** Records a game that was just won or lost. */
+    private fun finish() {
+        refreshToday()
+        val s = _state.value
+        val won = s.status == GameStatus.WON
+        val result = Completion(
+            day = s.today,
+            mode = s.mode,
+            difficulty = s.difficulty,
+            won = won,
+            seconds = s.elapsed,
+            mistakes = s.mistakes,
+            hints = MAX_HINTS - s.hintsLeft,
+            correct = s.cells.indices.count { !s.cells[it].given && s.cells[it].value == s.solution[it] },
+            dailyDate = s.dailyDate,
+        )
+        db.add(result)
+        store.clear(s.mode)
+
+        var stats = s.stats
+        if (s.mode != GameMode.ZEN) {
+            stats = if (won) {
+                val streak = stats.streak + 1
+                stats.copy(
+                    won = stats.won + 1,
+                    flawless = stats.flawless + if (s.mistakes == 0) 1 else 0,
+                    totalSeconds = stats.totalSeconds + s.elapsed,
+                    streak = streak,
+                    bestStreak = maxOf(stats.bestStreak, streak),
+                )
+            } else {
+                stats.copy(lost = stats.lost + 1, streak = 0)
+            }
+            store.saveStats(stats)
+        }
+
+        // Best times and unlocks belong to classic games only.
+        var bestTimes = s.bestTimes
+        var wins = s.wins
+        var newRecord = false
+        var justUnlocked: Difficulty? = null
+        if (won && s.mode == GameMode.CLASSIC) {
+            val best = bestTimes[s.difficulty]
+            if (best == null || s.elapsed < best) {
+                newRecord = true
+                store.setBest(s.difficulty, s.elapsed)
+                bestTimes = bestTimes + (s.difficulty to s.elapsed)
+            }
+            val count = (wins[s.difficulty] ?: 0) + 1
+            store.setWins(s.difficulty, count)
+            wins = wins + (s.difficulty to count)
+            justUnlocked = Difficulty.entries.getOrNull(s.difficulty.ordinal + 1)
+                ?.takeIf { !isUnlocked(it, s.wins) && isUnlocked(it, wins) }
+        }
+
+        if (won) {
+            beep(ToneGenerator.TONE_CDMA_CONFIRM, 400)
+            vibrate(Haptic.WIN)
+        }
+        _state.update {
+            it.copy(
+                stats = stats,
+                wins = wins,
+                bestTimes = bestTimes,
+                newRecord = newRecord,
+                justUnlocked = justUnlocked,
+                history = it.history + result,
+                saves = it.saves - it.mode,
+            )
+        }
     }
 
     private fun clearPeerNotes(cells: MutableList<Cell>, index: Int, n: Int) {
@@ -264,10 +417,5 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 cells[j] = cells[j].copy(notes = cells[j].notes and bit.inv())
             }
         }
-    }
-
-    private fun pushHistory(cells: List<Cell>) {
-        history.addLast(cells)
-        if (history.size > 200) history.removeFirst()
     }
 }

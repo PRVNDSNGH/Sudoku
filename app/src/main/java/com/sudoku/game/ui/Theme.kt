@@ -38,10 +38,12 @@ private val DarkColors = darkColorScheme(
 
 /** Accent colour per difficulty, used on the menu cards and game header. */
 fun difficultyColor(index: Int): Color = when (index) {
-    0 -> Color(0xFF43A047)
-    1 -> Color(0xFF1E88E5)
-    2 -> Color(0xFFFB8C00)
-    else -> Color(0xFFE53935)
+    0 -> Color(0xFF00897B)
+    1 -> Color(0xFF43A047)
+    2 -> Color(0xFF1E88E5)
+    3 -> Color(0xFFFB8C00)
+    4 -> Color(0xFFE53935)
+    else -> Color(0xFF8E24AA)
 }
 
 @Composable

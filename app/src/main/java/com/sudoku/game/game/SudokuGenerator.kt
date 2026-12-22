@@ -2,11 +2,17 @@ package com.sudoku.game.game
 
 import kotlin.random.Random
 
-enum class Difficulty(val label: String, val clues: Int) {
-    EASY("Easy", 40),
-    MEDIUM("Medium", 32),
-    HARD("Hard", 27),
-    EXPERT("Expert", 23),
+/**
+ * [level] is the hardest [LogicalSolver] technique a puzzle of this tier needs. [clues] is how
+ * many numbers digging aims to leave. Saved data uses the names, so never rename an entry.
+ */
+enum class Difficulty(val label: String, val clues: Int, val level: Int) {
+    BEGINNER("Beginner", 46, LogicalSolver.BOX_SINGLES),
+    EASY("Easy", 38, LogicalSolver.BOX_SINGLES),
+    MEDIUM("Medium", 31, LogicalSolver.SINGLES),
+    HARD("Hard", 27, LogicalSolver.PAIRS),
+    EXPERT("Expert", 25, LogicalSolver.TRIPLES),
+    EXTREME("Extreme", 24, LogicalSolver.CHAINS),
 }
 
 class Puzzle(val puzzle: IntArray, val solution: IntArray)
@@ -23,21 +29,31 @@ fun isPeer(a: Int, b: Int): Boolean {
 object SudokuGenerator {
 
     /**
-     * Builds a random full grid, then removes cells one at a time, keeping a removal
-     * only if the puzzle still has exactly one solution.
+     * Builds puzzles until one needs exactly the technique level of [difficulty].
+     * The same [random] seed always gives the same puzzle.
      */
     fun generate(difficulty: Difficulty, random: Random = Random.Default): Puzzle {
-        val solution = IntArray(81)
-        fillGrid(solution, random)
+        while (true) {
+            val solution = IntArray(81)
+            fillGrid(solution, random)
+            val puzzle = dig(solution, difficulty, random)
+            if (LogicalSolver.grade(puzzle, difficulty.level) == difficulty.level) return Puzzle(puzzle, solution)
+        }
+    }
+
+    /** Removes cells one at a time, keeping a removal only if the tier's techniques still solve the puzzle. */
+    private fun dig(solution: IntArray, difficulty: Difficulty, random: Random): IntArray {
         val puzzle = solution.copyOf()
         var clues = 81
         for (idx in (0 until 81).shuffled(random)) {
             if (clues <= difficulty.clues) break
-            val backup = puzzle[idx]
             puzzle[idx] = 0
-            if (countSolutions(puzzle.copyOf(), 2) == 1) clues-- else puzzle[idx] = backup
+            // The quick check answers most removals and saves a full solve.
+            val solvable = LogicalSolver.isImmediate(puzzle, idx, solution[idx], difficulty.level) ||
+                LogicalSolver.grade(puzzle, difficulty.level) != null
+            if (solvable) clues-- else puzzle[idx] = solution[idx]
         }
-        return Puzzle(puzzle, solution)
+        return puzzle
     }
 
     private fun fillGrid(grid: IntArray, random: Random): Boolean {

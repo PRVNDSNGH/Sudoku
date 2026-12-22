@@ -57,8 +57,9 @@ fun SettingsScreen(settings: Settings, vm: GameViewModel) {
                 }
                 SwitchRow("Show timer", settings.showTimer) { v -> vm.updateSettings { it.copy(showTimer = v) } }
             }
-            Section("Sound") {
+            Section("Sound and vibration") {
                 SwitchRow("Sound effects", settings.sound) { v -> vm.updateSettings { it.copy(sound = v) } }
+                SwitchRow("Vibration", settings.haptics) { v -> vm.updateSettings { it.copy(haptics = v) } }
             }
             Section("Gameplay") {
                 SwitchRow("Limit mistakes to 3", settings.mistakeLimit) { v -> vm.updateSettings { it.copy(mistakeLimit = v) } }
