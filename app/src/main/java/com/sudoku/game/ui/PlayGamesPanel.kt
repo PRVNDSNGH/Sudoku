@@ -33,7 +33,7 @@ internal fun PlayGamesSettings(state: GameUiState, games: PlayGamesActions) {
             when (state.sync) {
                 SyncStatus.SYNCING -> "Syncing..."
                 SyncStatus.DONE -> "Your progress is saved to your Google account."
-                SyncStatus.NOT_SIGNED_IN -> "You are not signed in to Google Play Games on this device."
+                SyncStatus.NOT_SIGNED_IN -> "Could not sign in. Check that Google Play Games is installed and set up on this device, then try again."
                 SyncStatus.APP_TOO_OLD -> "Your progress was saved by a newer version. Update Sudoku to sync."
                 SyncStatus.FAILED -> "Could not reach Google Play Games. Your progress is safe on this device."
                 SyncStatus.OFF -> if (connected) "Connected." else "Keep your progress on all your devices and compare scores on leaderboards."
