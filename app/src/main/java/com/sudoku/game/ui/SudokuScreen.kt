@@ -2,16 +2,26 @@
 
 package com.sudoku.game.ui
 
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Map
+import com.sudoku.game.game.timeLimit
+import com.sudoku.game.game.recommendedDifficulty
+import com.sudoku.game.game.journeyCleared
+import com.sudoku.game.game.bestSurvivalRound
+import com.sudoku.game.game.SURVIVAL_LIVES
+import com.sudoku.game.game.PICKED_MODES
+import com.sudoku.game.game.JOURNEY_STAGES
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -40,6 +50,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
@@ -75,20 +86,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.sudoku.game.game.Cell
 import com.sudoku.game.game.Difficulty
 import com.sudoku.game.game.GameMode
 import com.sudoku.game.game.GameStatus
@@ -96,13 +102,12 @@ import com.sudoku.game.game.GameUiState
 import com.sudoku.game.game.GameViewModel
 import com.sudoku.game.game.Haptic
 import com.sudoku.game.game.MAX_MISTAKES
+import com.sudoku.game.game.Reward
 import com.sudoku.game.game.WINS_TO_UNLOCK
 import com.sudoku.game.game.completedDailies
-import com.sudoku.game.game.currentDayStreak
 import com.sudoku.game.game.dailyDifficulty
+import com.sudoku.game.game.dailyMissionProgress
 import com.sudoku.game.game.isUnlocked
-import com.sudoku.game.game.isPeer
-import com.sudoku.game.game.streakDays
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -110,9 +115,14 @@ import java.time.format.DateTimeFormatter
 fun SudokuApp(vm: GameViewModel) {
     val state by vm.state.collectAsState()
     BackHandler(enabled = state.inGame) { vm.backToMenu() }
+    BackHandler(enabled = state.showJourney && !state.inGame) { vm.closeJourney() }
+    BackHandler(enabled = state.showRewards && !state.inGame) { vm.closeRewards() }
     BackHandler(enabled = state.showCalendar && !state.inGame) { vm.closeCalendar() }
     BackHandler(enabled = state.showStats) { vm.closeStats() }
     BackHandler(enabled = state.showSettings) { vm.closeSettings() }
+    BackHandler(enabled = state.showVariants && !state.inGame) { vm.closeVariants() }
+    BackHandler(enabled = state.showAcademy && !state.inGame) { vm.closeAcademy() }
+    BackHandler(enabled = state.review != null) { vm.closeReview() }
 
     val view = LocalView.current
     LaunchedEffect(vm, view) { vm.haptics.collect { view.play(it) } }
@@ -121,10 +131,15 @@ fun SudokuApp(vm: GameViewModel) {
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             when {
                 state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                state.showSettings -> SettingsScreen(state.settings, vm)
+                state.review != null -> ReviewScreen(state.review!!, vm)
+                state.showSettings -> SettingsScreen(state, vm)
                 state.showStats -> StatsScreen(state, vm)
                 state.inGame -> GameScreen(state, vm)
                 state.showCalendar -> CalendarScreen(state, vm)
+                state.showJourney -> JourneyScreen(state, vm)
+                state.showVariants -> VariantsScreen(state, vm)
+                state.showAcademy -> AcademyScreen(state, vm)
+                state.showRewards -> RewardsScreen(state, vm)
                 else -> MenuScreen(state, vm)
             }
         }
@@ -188,10 +203,35 @@ private fun MenuContent(state: GameUiState, vm: GameViewModel, modifier: Modifie
             color = colors.onSurfaceVariant,
         )
         Spacer(Modifier.height(20.dp))
+        LevelCard(state, vm)
+        Spacer(Modifier.height(12.dp))
         DailyCard(state, vm)
         Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val cleared = remember(state.history) { journeyCleared(state.history) }
+            ModeCard(Icons.Filled.Map, "Journey", "Stage ${minOf(cleared + 1, JOURNEY_STAGES)} of $JOURNEY_STAGES", Modifier.weight(1f), vm::openJourney)
+            val round = state.saves[GameMode.SURVIVAL]?.stage ?: state.survivalRun?.round
+            val best = remember(state.history) { bestSurvivalRound(state.history) }
+            ModeCard(
+                Icons.Filled.Favorite, "Survival",
+                when {
+                    round != null -> "Continue round $round"
+                    best > 0 -> "Best: round $best"
+                    else -> "$SURVIVAL_LIVES lives, endless puzzles"
+                },
+                Modifier.weight(1f), vm::playSurvival,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ModeCard(Icons.Filled.GridView, "Variants", "Mini, Diagonal and Killer", Modifier.weight(1f), vm::openVariants)
+            ModeCard(
+                Icons.Filled.School, "Academy", "${state.lessonsDone.size} of ${LESSONS.size} lessons done", Modifier.weight(1f), vm::openAcademy,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
 
-        for (m in listOf(GameMode.CLASSIC, GameMode.ZEN)) {
+        for (m in PICKED_MODES + GameMode.CHALLENGE) {
             val save = state.saves[m] ?: continue
             Button(
                 onClick = { vm.continueGame(m) },
@@ -201,7 +241,12 @@ private fun MenuContent(state: GameUiState, vm: GameViewModel, modifier: Modifie
                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "Continue  ·  ${save.difficulty.label}  ·  " + if (m == GameMode.ZEN) "Zen" else formatTime(save.elapsed),
+                    "Continue  ·  ${save.difficulty.label}  ·  " + when (m) {
+                        GameMode.ZEN -> "Zen"
+                        GameMode.CHALLENGE -> "Friend's puzzle"
+                        GameMode.TIME_ATTACK -> "${formatTime(save.difficulty.timeLimit - save.elapsed)} left"
+                        else -> formatTime(save.elapsed)
+                    },
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
@@ -216,15 +261,20 @@ private fun MenuContent(state: GameUiState, vm: GameViewModel, modifier: Modifie
             modifier = Modifier.align(Alignment.Start).padding(start = 4.dp, bottom = 8.dp),
         )
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf(GameMode.CLASSIC to "Classic", GameMode.ZEN to "Zen").forEachIndexed { i, (m, label) ->
-                SegmentedButton(selected = mode == m, onClick = { mode = m }, shape = SegmentedButtonDefaults.itemShape(i, 2)) {
-                    Text(label)
+            PICKED_MODES.forEachIndexed { i, m ->
+                SegmentedButton(selected = mode == m, onClick = { mode = m }, shape = SegmentedButtonDefaults.itemShape(i, PICKED_MODES.size), icon = {}) {
+                    Text(m.label, maxLines = 1)
                 }
             }
         }
-        if (mode == GameMode.ZEN) {
+        val about = when (mode) {
+            GameMode.ZEN -> "No timer and no mistake limit. Zen games do not count towards unlocks or records."
+            GameMode.TIME_ATTACK -> "Finish before the clock runs out: 5 minutes for Beginner, up to 40 for Extreme."
+            else -> null
+        }
+        if (about != null) {
             Text(
-                "No timer and no mistake limit. Zen games do not count towards unlocks or records.",
+                about,
                 Modifier.padding(top = 8.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
@@ -232,13 +282,15 @@ private fun MenuContent(state: GameUiState, vm: GameViewModel, modifier: Modifie
             )
         }
         Spacer(Modifier.height(12.dp))
+        val recommended = remember(state.history, state.wins) { recommendedDifficulty(state.history, state.wins) }
         Difficulty.entries.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                row.forEach { d -> DifficultyCard(d, state, Modifier.weight(1f)) { if (mode in state.saves) replacing = d else vm.newGame(mode, d) } }
+                row.forEach { d -> DifficultyCard(d, state, d == recommended, Modifier.weight(1f)) { if (mode in state.saves) replacing = d else vm.newGame(mode, d) } }
             }
             Spacer(Modifier.height(12.dp))
         }
 
+        FriendCodeButton(vm)
         val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = { runCatching { uriHandler.openUri("https://prvndsngh.github.io/Sudoku/privacy.html") } }) {
@@ -262,11 +314,76 @@ private fun MenuContent(state: GameUiState, vm: GameViewModel, modifier: Modifie
     }
 }
 
+/** Opens the rewards screen, with a summary of level, coins and missions. */
+@Composable
+private fun LevelCard(state: GameUiState, vm: GameViewModel) {
+    val missions = remember(state.history, state.today) { dailyMissionProgress(state.history, state.today) }
+    Card(
+        onClick = vm::openRewards,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = Gold, modifier = Modifier.size(24.dp))
+                Text(
+                    state.progression.rank.label, Modifier.weight(1f).padding(start = 8.dp),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                )
+                CoinCount(state.coins)
+            }
+            Spacer(Modifier.height(8.dp))
+            LevelBar(state)
+            Text(
+                "Missions today: ${missions.count { it.complete }} of ${missions.size}",
+                Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+internal val GameMode.label: String
+    get() = when (this) {
+        GameMode.CLASSIC -> "Classic"
+        GameMode.DAILY -> "Daily"
+        GameMode.ZEN -> "Zen"
+        GameMode.TIME_ATTACK -> "Timed"
+        GameMode.SURVIVAL -> "Survival"
+        GameMode.JOURNEY -> "Journey"
+        GameMode.MINI_4 -> "Mini 4×4"
+        GameMode.MINI_6 -> "Mini 6×6"
+        GameMode.DIAGONAL -> "Diagonal"
+        GameMode.KILLER -> "Killer"
+        GameMode.CHALLENGE -> "Friend's puzzle"
+    }
+
+@Composable
+private fun ModeCard(icon: ImageVector, title: String, detail: String, modifier: Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxHeight(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Icon(icon, contentDescription = null, tint = colors.primary)
+            Text(title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
 @Composable
 private fun DailyCard(state: GameUiState, vm: GameViewModel) {
     val colors = MaterialTheme.colorScheme
     val done = remember(state.history, state.today) { state.today in completedDailies(state.history) }
-    val streak = remember(state.history, state.today) { currentDayStreak(streakDays(state.history), state.today) }
+    val streak = state.dayStreak.current
     val started = state.saves[GameMode.DAILY]?.dailyDate == state.today
     Card(
         onClick = if (done) vm::openCalendar else vm::playDaily,
@@ -309,7 +426,7 @@ private fun shortDate(epochDay: Long, pattern: String = "d MMMM"): String =
     LocalDate.ofEpochDay(epochDay).format(DateTimeFormatter.ofPattern(pattern))
 
 @Composable
-private fun DifficultyCard(d: Difficulty, state: GameUiState, modifier: Modifier, onClick: () -> Unit) {
+private fun DifficultyCard(d: Difficulty, state: GameUiState, recommended: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val unlocked = isUnlocked(d, state.wins)
     val accent = difficultyColor(d.ordinal)
@@ -337,6 +454,9 @@ private fun DifficultyCard(d: Difficulty, state: GameUiState, modifier: Modifier
                                 .background(if (i <= d.ordinal && unlocked) accent else colors.outlineVariant),
                         )
                     }
+                }
+                if (recommended) {
+                    Text("For you", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = colors.primary)
                 }
                 if (!unlocked) {
                     Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -389,10 +509,16 @@ private fun GameScreen(state: GameUiState, vm: GameViewModel) {
             SudokuBoard(state, onSelect = vm::select)
             if (state.paused) PausedOverlay(onResume = vm::resume)
         }
-        Spacer(Modifier.height(20.dp))
-        ActionRow(state, vm)
-        Spacer(Modifier.height(16.dp))
-        NumberPad(state, onNumber = vm::input)
+        val hint = state.hint
+        if (hint != null && !state.paused) {
+            Spacer(Modifier.height(12.dp))
+            HintPanel(state, hint, vm)
+        } else {
+            Spacer(Modifier.height(20.dp))
+            ActionRow(state, vm)
+            Spacer(Modifier.height(16.dp))
+            NumberPad(state, onNumber = vm::input)
+        }
     }
 
     when (state.status) {
@@ -400,9 +526,28 @@ private fun GameScreen(state: GameUiState, vm: GameViewModel) {
         GameStatus.LOST -> AlertDialog(
             onDismissRequest = {},
             title = { Text("Game over") },
-            text = { Text("You made $MAX_MISTAKES mistakes.") },
-            confirmButton = { TextButton(onClick = { vm.playAgain() }) { Text(if (state.mode == GameMode.DAILY) "Try again" else "New game") } },
-            dismissButton = { TextButton(onClick = vm::backToMenu) { Text("Menu") } },
+            text = {
+                Text(
+                    when {
+                        state.timeLeft == 0L -> "The time ran out."
+                        state.mode == GameMode.SURVIVAL -> "You ran out of lives in round ${state.stage}. Your best is round ${bestSurvivalRound(state.history)}."
+                        else -> "You made $MAX_MISTAKES mistakes."
+                    },
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.playAgain() }) { 
+                Text(
+                    when (state.mode) {
+                        GameMode.DAILY, GameMode.JOURNEY, GameMode.CHALLENGE -> "Try again"
+                        GameMode.SURVIVAL -> "New run"
+                        else -> "New game"
+                    },
+                )
+             } },
+            dismissButton = {
+                TextButton(onClick = { vm.openReview(state.history.last()) }) { Text("Review") }
+                TextButton(onClick = vm::backToMenu) { Text("Menu") }
+            },
         )
         GameStatus.PLAYING -> Unit
     }
@@ -419,18 +564,27 @@ private fun TopBar(state: GameUiState, vm: GameViewModel) {
             when (state.mode) {
                 GameMode.CLASSIC -> "Difficulty"
                 GameMode.DAILY -> shortDate(state.dailyDate, "d MMM")
-                GameMode.ZEN -> "Zen"
+                GameMode.JOURNEY -> "Stage ${state.stage}"
+                GameMode.SURVIVAL -> "Round ${state.stage}"
+                else -> state.mode.label
             },
             state.difficulty.label, Modifier.weight(1.2f), difficultyColor(state.difficulty.ordinal),
         )
         if (state.mode != GameMode.ZEN) {
-            Stat(
-                "Mistakes",
-                if (state.mistakesLimited) "${state.mistakes}/$MAX_MISTAKES" else "${state.mistakes}",
-                Modifier.weight(1f),
-                if (state.mistakes > 0) colors.error else colors.onSurface,
-            )
-            if (state.settings.showTimer) Stat("Time", formatTime(state.elapsed), Modifier.weight(1f), colors.onSurface)
+            if (state.mode == GameMode.SURVIVAL) {
+                Stat("Lives", "${state.lives}", Modifier.weight(1f), if (state.lives == 1) colors.error else colors.onSurface)
+            } else {
+                Stat(
+                    "Mistakes",
+                    if (state.mistakesLimited) "${state.mistakes}/$MAX_MISTAKES" else "${state.mistakes}",
+                    Modifier.weight(1f),
+                    if (state.mistakes > 0) colors.error else colors.onSurface,
+                )
+            }
+            val left = state.timeLeft
+            if (left != null) {
+                Stat("Time left", formatTime(left), Modifier.weight(1f), if (left < 60) colors.error else colors.onSurface)
+            } else if (state.settings.showTimer) Stat("Time", formatTime(state.elapsed), Modifier.weight(1f), colors.onSurface)
         }
         IconButton(
             onClick = { if (state.paused) vm.resume() else vm.pause() },
@@ -458,121 +612,35 @@ private fun Stat(label: String, value: String, modifier: Modifier, valueColor: C
 @Composable
 private fun SudokuBoard(state: GameUiState, onSelect: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val thick = colors.onSurface
-    val thin = colors.outlineVariant
-    val selectedValue = if (state.selected >= 0) state.cells[state.selected].value else 0
-
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .background(colors.surface)
-            .border(2.dp, thick)
-            .drawWithContent {
-                drawContent()
-                val step = size.width / 9f
-                for (i in 1..8) {
-                    val isBox = i % 3 == 0
-                    val color = if (isBox) thick else thin
-                    val width = if (isBox) 2.dp.toPx() else 1.dp.toPx()
-                    val p = i * step
-                    drawLine(color, Offset(p, 0f), Offset(p, size.height), width)
-                    drawLine(color, Offset(0f, p), Offset(size.width, p), width)
-                }
-            },
-    ) {
-        val cellSize = maxWidth / 9
-        val density = LocalDensity.current
-        val valueSize = with(density) { (cellSize * 0.58f).toSp() }
-        val noteSize = with(density) { (cellSize * 0.24f).toSp() }
-
-        Column(Modifier.fillMaxSize()) {
-            for (r in 0 until 9) {
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    for (c in 0 until 9) {
-                        val i = r * 9 + c
-                        CellView(
-                            cell = state.cells[i],
-                            index = i,
-                            state = state,
-                            selectedValue = selectedValue,
-                            valueSize = valueSize,
-                            noteSize = noteSize,
-                            onClick = { onSelect(i) },
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CellView(
-    cell: Cell,
-    index: Int,
-    state: GameUiState,
-    selectedValue: Int,
-    valueSize: TextUnit,
-    noteSize: TextUnit,
-    onClick: () -> Unit,
-    modifier: Modifier,
-) {
-    val colors = MaterialTheme.colorScheme
-    val sel = state.selected
     val st = state.settings
-    val wrong = st.showWrong && cell.value != 0 && !cell.given && cell.value != state.solution[index]
+    val sel = state.selected
+    val selectedValue = if (sel >= 0) state.cells[sel].value else 0
+    val hint = state.hint
+    val targets = remember(hint) { hint?.step?.answers.orEmpty().mapTo(HashSet()) { it.first } }
+    fun wrong(i: Int) = state.cells[i].let { (st.showWrong || hint?.wrong == i) && it.value != 0 && !it.given && it.value != state.solution[i] }
 
-    val background = when {
-        index == sel -> colors.primary.copy(alpha = 0.40f)
-        wrong -> colors.error.copy(alpha = 0.14f)
-        st.highlightSame && selectedValue != 0 && cell.value == selectedValue -> colors.primary.copy(alpha = 0.24f)
-        st.highlightPeers && sel >= 0 && isPeer(sel, index) -> colors.primary.copy(alpha = 0.10f)
-        else -> Color.Transparent
-    }
-
-    Box(modifier.background(background).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        if (cell.value != 0) {
-            Text(
-                cell.value.toString(),
-                fontSize = valueSize,
-                lineHeight = valueSize,
-                fontWeight = if (cell.given) FontWeight.SemiBold else FontWeight.Normal,
-                color = when {
-                    cell.given -> colors.onSurface
-                    wrong -> colors.error
-                    else -> colors.primary
-                },
-            )
-        } else if (cell.notes != 0) {
-            NotesGrid(cell.notes, noteSize, selectedValue)
-        }
-    }
-}
-
-@Composable
-private fun NotesGrid(notes: Int, size: TextUnit, highlight: Int) {
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().padding(1.dp)) {
-        for (r in 0..2) {
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                for (c in 0..2) {
-                    val n = r * 3 + c + 1
-                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        if ((notes and (1 shl n)) != 0) {
-                            Text(
-                                n.toString(),
-                                fontSize = size,
-                                lineHeight = size,
-                                color = if (n == highlight) colors.primary else colors.onSurfaceVariant,
-                                fontWeight = if (n == highlight) FontWeight.Bold else FontWeight.Normal,
-                            )
-                        }
-                    }
+    Board(
+        state.layout, state.cells, Modifier.fillMaxSize(),
+        background = { i ->
+            val value = state.cells[i].value
+            when {
+                hint != null -> when {
+                    i in targets -> colors.primary.copy(alpha = 0.40f)
+                    i in hint.evidence -> Gold.copy(alpha = 0.40f)
+                    i == hint.wrong -> colors.error.copy(alpha = 0.25f)
+                    else -> Color.Transparent
                 }
+                i == sel -> colors.primary.copy(alpha = 0.40f)
+                wrong(i) -> colors.error.copy(alpha = 0.14f)
+                st.highlightSame && selectedValue != 0 && value == selectedValue -> colors.primary.copy(alpha = 0.24f)
+                st.highlightPeers && sel >= 0 && state.layout.isPeer(sel, i) -> colors.primary.copy(alpha = 0.10f)
+                else -> Color.Transparent
             }
-        }
-    }
+        },
+        wrong = ::wrong,
+        highlight = selectedValue,
+        onSelect = onSelect,
+    )
 }
 
 @Composable
@@ -642,32 +710,24 @@ private fun RowScope.ActionButton(
 @Composable
 private fun NumberPad(state: GameUiState, onNumber: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val placed = IntArray(10)
+    val size = state.layout.size
+    val placed = IntArray(size + 1)
     state.cells.forEachIndexed { i, c ->
         if (c.value != 0 && c.value == state.solution[i]) placed[c.value]++
     }
 
-    Row(Modifier.fillMaxWidth()) {
-        for (n in 1..9) {
-            val left = 9 - placed[n]
-            Box(
-                Modifier
-                    .weight(1f)
-                    .aspectRatio(0.8f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = left > 0) { onNumber(n) },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (left > 0) {
-                    Text(
-                        n.toString(),
-                        fontSize = 34.sp,
-                        fontWeight = FontWeight.Light,
-                        color = if (state.notesMode) colors.onSurfaceVariant else colors.primary,
-                    )
-                }
-            }
-        }
+    Row(Modifier.widthIn(max = (size * 64).dp).fillMaxWidth()) {
+        for (n in state.layout.numbers) NumberKey(n, if (state.notesMode) colors.onSurfaceVariant else colors.primary, placed[n] < size, onNumber)
+    }
+}
+
+@Composable
+internal fun RowScope.NumberKey(n: Int, color: Color, enabled: Boolean, onNumber: (Int) -> Unit) {
+    Box(
+        Modifier.weight(1f).aspectRatio(0.8f).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled) { onNumber(n) },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (enabled) Text(n.toString(), fontSize = 34.sp, fontWeight = FontWeight.Light, color = color)
     }
 }
 
@@ -681,17 +741,28 @@ internal fun formatTime(seconds: Long): String {
 @Composable
 private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
     val best = state.bestTimes[state.difficulty]
-    val streak = remember(state.history, state.today) { currentDayStreak(streakDays(state.history), state.today) }
+    val streak = state.dayStreak.current
     Box(
         Modifier.fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFF3F51B5), Color(0xFF1A237E))))
             .clickable(enabled = false) {},
         contentAlignment = Alignment.Center,
     ) {
-        Confetti()
-        Column(Modifier.widthIn(max = 420.dp).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // A beaten record gets a bigger celebration than an ordinary win.
+        val beaten = state.recordGain > 0
+        Confetti(count = if (beaten) 130 else 60)
+        Column(Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (beaten) {
+                Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(72.dp))
+            }
             Text(
-                if (state.mode == GameMode.DAILY) "Challenge Completed!" else "Level Completed!",
+                when {
+                    beaten -> "New Record!"
+                    state.mode == GameMode.DAILY -> "Challenge Completed!"
+                    state.mode == GameMode.JOURNEY -> "Stage ${state.stage} Cleared!"
+                    state.mode == GameMode.SURVIVAL -> "Round ${state.stage} Cleared!"
+                    else -> "Level Completed!"
+                },
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
@@ -704,7 +775,7 @@ private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
                 color = Color.White.copy(alpha = 0.85f),
             )
             if (state.newRecord) {
-                Text("New best time!", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFFC107), fontWeight = FontWeight.Bold)
+                Text(if (beaten) "${formatTime(state.recordGain)} faster than before" else "First best time!", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFFC107), fontWeight = FontWeight.Bold)
             } else if (best != null && state.mode == GameMode.CLASSIC) {
                 Text("Best ${formatTime(best)}", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
             }
@@ -723,6 +794,15 @@ private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
                     )
                 }
             }
+            state.reward?.takeIf { it.xp > 0 }?.let { RewardSummary(it) }
+            state.rival?.let { RivalResult(state, it) }
+            if (state.mode == GameMode.SURVIVAL) {
+                val lives = state.survivalRun?.lives ?: 0
+                Text(
+                    (if (lives == 1) "1 life left" else "$lives lives left") + if (lives > state.lives) ", 1 earned back" else "",
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, color = Color.White,
+                )
+            }
             Spacer(Modifier.height(16.dp))
             Text(
                 "Day streak $streak  ·  ${state.stats.won} games won",
@@ -735,8 +815,41 @@ private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 shape = RoundedCornerShape(28.dp),
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF3F51B5)),
-            ) { Text(if (state.mode == GameMode.DAILY) "See calendar" else "New Game", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-            TextButton(onClick = vm::backToMenu) { Text("Menu", color = Color.White) }
+            ) {
+                Text(
+                    when (state.mode) {
+                        GameMode.DAILY -> "See calendar"
+                        GameMode.SURVIVAL -> "Next round"
+                        GameMode.JOURNEY -> if (state.stage < JOURNEY_STAGES) "Next stage" else "Finish"
+                        GameMode.CHALLENGE -> "Play again"
+                        else -> "New Game"
+                    },
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                )
+            }
+            Row(Modifier.padding(top = 4.dp)) {
+                ShareResultButton(state)
+                TextButton(onClick = { vm.openReview(state.history.last()) }) { Text("Review", color = Color.White) }
+                TextButton(onClick = vm::backToMenu) { Text("Menu", color = Color.White) }
+            }
         }
+    }
+}
+
+@Composable
+private fun RewardSummary(reward: Reward) {
+    val gold = Color(0xFFFFC107)
+    Spacer(Modifier.height(16.dp))
+    Text(
+        "+${reward.xp} XP  ·  +${reward.coins} coins",
+        style = MaterialTheme.typography.titleLarge, color = gold, fontWeight = FontWeight.Bold,
+    )
+    val news = listOfNotNull(
+        reward.levelUp?.let { "You reached level $it" },
+        reward.rankUp?.let { "New rank: ${it.label}" },
+        "Monthly trophy won".takeIf { reward.monthlyTrophy },
+    ) + reward.badges.map { "Badge earned: ${it.label}" }
+    news.forEach {
+        Text(it, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleMedium, color = Color.White, textAlign = TextAlign.Center)
     }
 }

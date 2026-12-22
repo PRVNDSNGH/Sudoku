@@ -8,7 +8,10 @@ class Move(private val changes: List<Change>) {
     fun undo(cells: List<Cell>): List<Cell> = cells.toMutableList().also { for (c in changes) it[c.index] = c.before }
     fun redo(cells: List<Cell>): List<Cell> = cells.toMutableList().also { for (c in changes) it[c.index] = c.after }
 
-    private fun encode() = changes.joinToString(",") { "${it.index}:${pack(it.before)}:${pack(it.after)}" }
+    fun encode() = changes.joinToString(",") { "${it.index}:${pack(it.before)}:${pack(it.after)}" }
+
+    /** The move that takes this one back. */
+    fun reversed() = Move(changes.map { Change(it.index, it.after, it.before) })
 
     companion object {
         fun between(before: List<Cell>, after: List<Cell>) =

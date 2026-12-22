@@ -15,16 +15,7 @@ enum class Difficulty(val label: String, val clues: Int, val level: Int) {
     EXTREME("Extreme", 24, LogicalSolver.CHAINS),
 }
 
-class Puzzle(val puzzle: IntArray, val solution: IntArray)
-
-/** Returns true when cells a and b share a row, column or 3x3 box. */
-fun isPeer(a: Int, b: Int): Boolean {
-    val ra = a / 9
-    val ca = a % 9
-    val rb = b / 9
-    val cb = b % 9
-    return ra == rb || ca == cb || (ra / 3 == rb / 3 && ca / 3 == cb / 3)
-}
+class Puzzle(val puzzle: IntArray, val solution: IntArray, val layout: Layout = Layout.STANDARD)
 
 object SudokuGenerator {
 
@@ -37,7 +28,7 @@ object SudokuGenerator {
             val solution = IntArray(81)
             fillGrid(solution, random)
             val puzzle = dig(solution, difficulty, random)
-            if (LogicalSolver.grade(puzzle, difficulty.level) == difficulty.level) return Puzzle(puzzle, solution)
+            if (LogicalSolver.STANDARD.grade(puzzle, difficulty.level) == difficulty.level) return Puzzle(puzzle, solution)
         }
     }
 
@@ -49,8 +40,8 @@ object SudokuGenerator {
             if (clues <= difficulty.clues) break
             puzzle[idx] = 0
             // The quick check answers most removals and saves a full solve.
-            val solvable = LogicalSolver.isImmediate(puzzle, idx, solution[idx], difficulty.level) ||
-                LogicalSolver.grade(puzzle, difficulty.level) != null
+            val solvable = LogicalSolver.STANDARD.isImmediate(puzzle, idx, solution[idx], difficulty.level) ||
+                LogicalSolver.STANDARD.grade(puzzle, difficulty.level) != null
             if (solvable) clues-- else puzzle[idx] = solution[idx]
         }
         return puzzle

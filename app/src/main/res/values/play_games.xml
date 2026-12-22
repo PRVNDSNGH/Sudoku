@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Play Console > Grow users > Play Games Services. These ids are public. -->
+<resources>
+    <string name="game_services_project_id" translatable="false">873404629008</string>
+    <string name="leaderboard_total_xp" translatable="false">CgkIkIDk17UZEAIQAQ</string>
+    <string name="leaderboard_daily_score" translatable="false">CgkIkIDk17UZEAIQAg</string>
+</resources>
