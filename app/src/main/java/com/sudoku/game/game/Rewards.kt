@@ -41,6 +41,19 @@ const val DAILY_COINS = 20
 
 private val Completion.counts get() = won && mode != GameMode.ZEN
 
+/** Mini boards take a minute or two, so they earn less than a full board of the same level. */
+private fun Completion.scaled(base: Int) = when (kind) {
+    GameMode.MINI_4 -> base / 5
+    GameMode.MINI_6 -> base / 2
+    else -> base
+}
+
+/** Winning the same shared puzzle again earns nothing, whether it came from a code or was the player's own. */
+fun rewarded(history: List<Completion>): List<Completion> {
+    val seen = HashSet<Triple<GameMode, Difficulty, Long>>()
+    return history.filter { it.seed == NO_SEED || !it.won || seen.add(Triple(it.kind, it.difficulty, it.seed)) || it.mode != GameMode.CHALLENGE }
+}
+
 /** XP for one game: the difficulty's base plus percentage bonuses, which add up. */
 fun xpFor(c: Completion): Int {
     if (!c.counts) return 0
@@ -48,11 +61,11 @@ fun xpFor(c: Completion): Int {
         (if (c.mistakes == 0) NO_MISTAKES_BONUS else 0) +
         (if (c.hints == 0) NO_HINTS_BONUS else 0) +
         (if (c.mode == GameMode.DAILY) DAILY_BONUS else 0)
-    return (c.difficulty.baseXp * percent + 50) / 100
+    return (c.scaled(c.difficulty.baseXp) * percent + 50) / 100
 }
 
 fun coinsFor(c: Completion): Int =
-    if (!c.counts) 0 else c.difficulty.baseCoins + if (c.mode == GameMode.DAILY) DAILY_COINS else 0
+    if (!c.counts) 0 else c.scaled(c.difficulty.baseCoins) + if (c.mode == GameMode.DAILY) DAILY_COINS else 0
 
 /** Total XP needed to reach [level]. Each level needs 100 XP more than the one before. */
 fun xpForLevel(level: Int): Int = 50 * level * (level - 1)
@@ -163,8 +176,8 @@ enum class Badge(val label: String, val description: String, val target: Int, va
     FIRST_WIN("First Steps", "Finish your first puzzle", 1, { it.won }),
     ON_FIRE("On Fire", "Reach a 7-day streak", 7, { it.dayStreak }),
     SHARPSHOOTER("Sharpshooter", "Win 10 games in a row without mistakes", 10, { it.perfectRun }),
-    SPEED_DEMON("Speed Demon", "Finish a Medium puzzle in under 3 minutes", 1, { f ->
-        f.games.count { it.won && it.difficulty == Difficulty.MEDIUM && it.seconds < 180 }
+    SPEED_DEMON("Speed Demon", "Finish a full-size Medium puzzle in under 3 minutes", 1, { f ->
+        f.games.count { it.won && it.difficulty == Difficulty.MEDIUM && it.kind != GameMode.MINI_6 && it.seconds < 180 }
     }),
     PERFECTIONIST("Perfectionist", "Finish 50 puzzles without mistakes", 50, { it.flawless }),
     MONTHLY_CHAMPION("Monthly Champion", "Complete every daily challenge in a month", 1, { it.monthlyTrophies }),
@@ -204,7 +217,8 @@ data class Progression(
  * [wins] holds every classic win, including those from before games were recorded one by one.
  * Those older wins earn their base XP.
  */
-fun progression(history: List<Completion>, stats: Stats, wins: Map<Difficulty, Int>): Progression {
+fun progression(allGames: List<Completion>, stats: Stats, wins: Map<Difficulty, Int>): Progression {
+    val history = rewarded(allGames)
     var xp = history.sumOf(::xpFor)
     var coins = history.sumOf(::coinsFor)
     for (d in Difficulty.entries) {

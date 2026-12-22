@@ -3,7 +3,7 @@ package com.sudoku.game.game
 import android.content.Context
 
 /** A saved game with its undo and redo steps. */
-class SavedGame(val state: GameUiState, val undo: List<Move>, val redo: List<Move>)
+class SavedGame(val state: GameUiState, val undo: List<Move>, val redo: List<Move>, val log: List<GameLog.Entry>)
 
 /** Saves the unfinished game of each mode, best times, totals and settings. */
 class GameStore(context: Context) {
@@ -12,7 +12,7 @@ class GameStore(context: Context) {
     /** Classic uses the keys from before modes existed, so older saved games still load. */
     private fun slot(mode: GameMode) = if (mode == GameMode.CLASSIC) "" else "${mode.name.lowercase()}_"
 
-    fun save(s: GameUiState, undo: List<Move>, redo: List<Move>) {
+    fun save(s: GameUiState, undo: List<Move>, redo: List<Move>, log: List<GameLog.Entry>) {
         val k = slot(s.mode)
         prefs.edit()
             .putBoolean(k + KEY_HAS_GAME, true)
@@ -32,6 +32,11 @@ class GameStore(context: Context) {
             .putLong(k + KEY_DAILY_DATE, s.dailyDate)
             .putString(k + KEY_UNDO, Move.encode(undo))
             .putString(k + KEY_REDO, Move.encode(redo))
+            .putString(k + KEY_LOG, GameLog.encodeEntries(log))
+            .putString(k + KEY_KIND, s.kind.name)
+            .putString(k + KEY_CAGES, Layout.encodeCages(s.layout.cages))
+            .putLong(k + KEY_SEED, s.seed)
+            .putString(k + KEY_RIVAL, s.rival?.let { "${it.won},${it.seconds},${it.mistakes},${it.hints}" })
             .apply()
     }
 
@@ -42,7 +47,14 @@ class GameStore(context: Context) {
         val givens = prefs.getString(k + KEY_GIVENS, null)!!
         val notes = prefs.getString(k + KEY_NOTES, null)!!.split(",").map { it.toInt() }
         val solution = prefs.getString(k + KEY_SOLUTION, null)!!
-        require(values.length == 81 && givens.length == 81 && notes.size == 81 && solution.length == 81)
+        val kind = prefs.getString(k + KEY_KIND, null)?.let(GameMode::valueOf) ?: mode.board
+        val layout = Layout.of(kind, Layout.decodeCages(prefs.getString(k + KEY_CAGES, "")!!))
+        val size = layout.cellCount
+        require(values.length == size && givens.length == size && notes.size == size && solution.length == size)
+        val cells = List(size) { Cell(values[it].digitToInt(), givens[it] == '1', notes[it]) }
+        // Games saved before version 1.3 have no log. Theirs starts with everything entered so far as one move.
+        val log = prefs.getString(k + KEY_LOG, null)?.let(GameLog::decodeEntries)
+            ?: listOf(GameLog.Entry(0, Move.between(cells.map { if (it.given) it else Cell() }, cells), true)).filter { cells.any { c -> !c.given && c != Cell() } }
         val undo = Move.decode(prefs.getString(k + KEY_UNDO, "")!!)
         val redo = Move.decode(prefs.getString(k + KEY_REDO, "")!!)
         SavedGame(
@@ -50,7 +62,13 @@ class GameStore(context: Context) {
                 mode = mode,
                 dailyDate = prefs.getLong(k + KEY_DAILY_DATE, NO_DATE),
                 difficulty = Difficulty.valueOf(prefs.getString(k + KEY_DIFFICULTY, null)!!),
-                cells = List(81) { Cell(values[it].digitToInt(), givens[it] == '1', notes[it]) },
+                kind = kind,
+                layout = layout,
+                seed = prefs.getLong(k + KEY_SEED, NO_SEED),
+                rival = prefs.getString(k + KEY_RIVAL, null)?.split(",")?.let { (won, seconds, mistakes, hints) ->
+                    Rival(won.toBoolean(), seconds.toLong(), mistakes.toInt(), hints.toInt())
+                },
+                cells = cells,
                 solution = solution.map { it.digitToInt() },
                 selected = prefs.getInt(k + KEY_SELECTED, -1),
                 notesMode = prefs.getBoolean(k + KEY_NOTES_MODE, false),
@@ -65,11 +83,12 @@ class GameStore(context: Context) {
             ),
             undo,
             redo,
+            log,
         )
     }.getOrNull()
 
     fun saves(): Map<GameMode, SaveInfo> = GameMode.entries.mapNotNull { mode ->
-        load(mode)?.state?.let { mode to SaveInfo(it.difficulty, it.elapsed, it.dailyDate, it.stage) }
+        load(mode)?.state?.let { mode to SaveInfo(it.difficulty, it.elapsed, it.dailyDate, it.stage, it.kind) }
     }.toMap()
 
     fun clear(mode: GameMode) {
@@ -132,6 +151,15 @@ class GameStore(context: Context) {
         prefs.edit().putStringSet("owned_palettes", owned.mapTo(HashSet()) { it.name }).apply()
     }
 
+    fun lessonsDone(): Set<Technique> {
+        val names = prefs.getStringSet("lessons_done", emptySet())!!
+        return Technique.entries.filterTo(HashSet()) { it.name in names }
+    }
+
+    fun setLessonsDone(done: Set<Technique>) {
+        prefs.edit().putStringSet("lessons_done", done.mapTo(HashSet()) { it.name }).apply()
+    }
+
     fun settings(): Settings {
         val d = Settings()
         return Settings(
@@ -189,5 +217,10 @@ class GameStore(context: Context) {
         const val KEY_DAILY_DATE = "date"
         const val KEY_UNDO = "undo"
         const val KEY_REDO = "redo"
+        const val KEY_LOG = "log"
+        const val KEY_KIND = "kind"
+        const val KEY_CAGES = "cages"
+        const val KEY_SEED = "seed"
+        const val KEY_RIVAL = "rival"
     }
 }

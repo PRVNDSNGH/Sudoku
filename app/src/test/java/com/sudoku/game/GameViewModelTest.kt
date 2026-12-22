@@ -1,5 +1,13 @@
 package com.sudoku.game
 
+import com.sudoku.game.ui.loadExercises
+import com.sudoku.game.ui.LESSONS
+import com.sudoku.game.game.SudokuGenerator
+import com.sudoku.game.game.Rival
+import com.sudoku.game.game.ShareCode
+import com.sudoku.game.game.VARIANTS
+import com.sudoku.game.game.applyStep
+import com.sudoku.game.game.findHint
 import android.app.Application
 import android.content.Context
 import android.os.Looper
@@ -9,6 +17,7 @@ import com.sudoku.game.game.GameMode
 import com.sudoku.game.game.GameStatus
 import com.sudoku.game.game.GameUiState
 import com.sudoku.game.game.GameViewModel
+import com.sudoku.game.game.Layout
 import com.sudoku.game.game.LogicalSolver
 import com.sudoku.game.game.Palette
 import com.sudoku.game.game.completedDailies
@@ -105,7 +114,7 @@ class GameViewModelTest {
         vm.autoNotes()
         val values = IntArray(81) { s.cells[it].value }
         for (i in blanks()) {
-            assertEquals(LogicalSolver.candidates(values, i), s.cells[i].notes)
+            assertEquals(LogicalSolver.STANDARD.candidates(values, i), s.cells[i].notes)
             assertTrue(s.cells[i].notes and (1 shl s.solution[i]) != 0)
         }
         vm.undo()
@@ -117,6 +126,7 @@ class GameViewModelTest {
         play(GameMode.CLASSIC)
         wrong(blanks().first())
         vm.hint()
+        vm.applyHint()
         vm.autoNotes()
         vm.toggleNotes()
         seconds(5)
@@ -226,6 +236,7 @@ class GameViewModelTest {
         play(GameMode.CLASSIC)
         val empty = blanks().size
         vm.hint()
+        vm.applyHint()
         wrong(blanks().first())
         seconds(3)
         solve()
@@ -332,6 +343,7 @@ class GameViewModelTest {
         vm.awaitGame()
         wrong(blanks().first())
         vm.hint()
+        vm.applyHint()
         solve()
         assertEquals(GameStatus.WON, s.status)
         val again = newApp()
@@ -369,5 +381,128 @@ class GameViewModelTest {
         vm.awaitGame()
         assertEquals(2, s.stage)
         assertEquals(1, journeyCleared(newApp().state.value.history))
+    }
+
+    @Test
+    fun hintExplainsFirstAndIsPaidForOnce() {
+        play(GameMode.CLASSIC)
+        val before = s.cells
+        vm.hint()
+        val hint = s.hint!!
+        assertEquals(before, s.cells)
+        assertTrue(hint.text.isNotEmpty())
+        vm.closeHint()
+        vm.hint()
+        assertEquals("the same hint again is free", 2, s.hintsLeft)
+        vm.applyHint()
+        assertNull(s.hint)
+        val (cell, number) = hint.step!!.place!!
+        assertEquals(listOf(number, s.solution[cell]), listOf(s.cells[cell].value, number))
+        wrong(blanks().first())
+        vm.hint()
+        assertEquals(blanks().first(), s.hint!!.wrong)
+        vm.applyHint()
+        assertEquals(0, s.cells[blanks().first()].value)
+    }
+
+    @Test
+    fun hintsAloneSolveAHardVariant() {
+        vm.playVariant(GameMode.DIAGONAL, Difficulty.HARD)
+        vm.awaitGame()
+        val p = s
+        var cells = s.cells
+        var steps = 0
+        while (cells.any { it.value == 0 }) {
+            val hint = findHint(p.layout, cells, p.solution, -1)!!
+            assertTrue(hint.title, hint.title != "Answer")
+            val after = applyStep(p.layout, cells, p.solution, hint.step!!)
+            assertTrue("a hint always changes the board", after != cells)
+            cells = after
+            assertTrue(++steps < 400)
+        }
+        assertEquals(p.solution, cells.map { it.value })
+    }
+
+    @Test
+    fun variantsSaveRestoreAndFinish() {
+        for ((kind, levels) in VARIANTS) {
+            vm.playVariant(kind, levels.first())
+            vm.awaitGame()
+            right(blanks().first())
+            val saved = s
+            val again = newApp()
+            again.continueGame(kind)
+            assertEquals(saved.cells, again.state.value.cells)
+            assertEquals(saved.layout.cages, again.state.value.layout.cages)
+            assertEquals(saved.seed, again.state.value.seed)
+            solve()
+            assertEquals(GameStatus.WON, s.status)
+            assertEquals("variants do not unlock levels", emptyMap<Difficulty, Long>(), s.bestTimes)
+            vm.backToMenu()
+        }
+        assertEquals(VARIANTS.keys.toList(), newApp().state.value.history.map { it.kind })
+    }
+
+    @Test
+    fun aFinishedGameCanBeReplayedAndItsMistakesExplained() {
+        play(GameMode.CLASSIC)
+        val start = s.cells
+        val cell = blanks().first()
+        wrong(cell)
+        vm.undo()
+        vm.redo()
+        vm.onAppBackground()
+        vm.resume()
+        vm.backToMenu()
+        vm.continueGame(GameMode.CLASSIC)
+        solve()
+        val end = s.cells
+        val again = newApp()
+        again.openReview(again.reviewable().single())
+        val review = again.state.value.review!!
+        assertEquals(start, review.log.boards.first())
+        assertEquals(end, review.log.boards.last())
+        val note = review.mistakes.single()
+        assertEquals(listOf(1, cell, s.solution[cell]), listOf(note.move, note.cell, note.right))
+        assertTrue(note.text, note.clash || note.technique != null)
+    }
+
+    @Test
+    fun aSharedPuzzleIsTheSameAndPaysOnce() {
+        play(GameMode.CLASSIC, Difficulty.BEGINNER)
+        val puzzle = s.cells
+        val code = ShareCode(s.kind, s.difficulty, s.seed, Rival(true, 90, 0, 0))
+        solve()
+        val xp = s.progression.xp
+        vm.playShared(ShareCode.find(code.encode())!!)
+        vm.awaitGame()
+        assertEquals(puzzle, s.cells)
+        assertEquals(90L, s.rival?.seconds)
+        vm.backToMenu()
+        vm.continueGame(GameMode.CHALLENGE)
+        assertEquals(90L, s.rival?.seconds)
+        solve()
+        assertEquals(GameStatus.WON, s.status)
+        assertEquals("the player's own puzzle earns nothing the second time", xp, s.progression.xp)
+        vm.playAgain()
+        vm.awaitGame()
+        assertEquals(puzzle, s.cells)
+    }
+
+    @Test
+    fun everyLessonHasAnExampleAndPractice() {
+        val lessons = loadExercises(app.resources.openRawResource(R.raw.lessons).bufferedReader().readText())
+        assertEquals(LESSONS, lessons.keys.toList())
+        for ((technique, exercises) in lessons) {
+            assertTrue("$technique", exercises.size >= 3)
+            for (e in exercises) {
+                val solution = IntArray(81) { e.cells[it].value }
+                assertEquals("$technique", 1, SudokuGenerator.countSolutions(solution.copyOf(), 2))
+                assertTrue("$technique", e.steps.isNotEmpty())
+            }
+        }
+        vm.openLesson(LESSONS.first())
+        vm.lessonDone(LESSONS.first())
+        assertEquals(setOf(LESSONS.first()), newApp().state.value.lessonsDone)
     }
 }

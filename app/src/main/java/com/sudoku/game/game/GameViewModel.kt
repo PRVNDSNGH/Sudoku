@@ -1,5 +1,6 @@
 package com.sudoku.game.game
 
+import kotlin.random.Random
 import android.app.Application
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -38,7 +39,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         GameUiState(
             bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings(), stats = store.stats(),
             history = db.all(), saves = store.saves(), today = clock(), dailySince = store.dailySince(clock()),
-            ownedPalettes = store.ownedPalettes(), survivalRun = store.survivalRun(),
+            ownedPalettes = store.ownedPalettes(), survivalRun = store.survivalRun(), lessonsDone = store.lessonsDone(),
         ).withProgress(),
     )
 
@@ -49,6 +50,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private val undoStack = ArrayDeque<Move>()
     private val redoStack = ArrayDeque<Move>()
+    private val log = ArrayList<GameLog.Entry>()
     private var generating: Job? = null
 
     init {
@@ -75,7 +77,22 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     fun newGame(mode: GameMode, difficulty: Difficulty) {
         if (mode !in PICKED_MODES || !isUnlocked(difficulty, _state.value.wins)) return
-        start(mode, difficulty) { SudokuGenerator.generate(difficulty) }
+        startSeeded(mode, difficulty)
+    }
+
+    /** Starts a Mini, Diagonal or Killer puzzle. */
+    fun playVariant(kind: GameMode, difficulty: Difficulty) {
+        if (difficulty in VARIANTS[kind].orEmpty()) startSeeded(kind, difficulty)
+    }
+
+    /** Plays the puzzle in a shared [code]. */
+    fun playShared(code: ShareCode) = start(GameMode.CHALLENGE, code.difficulty, seed = code.seed, kind = code.kind, rival = code.result) {
+        seededPuzzle(code.kind, code.difficulty, code.seed)
+    }
+
+    private fun startSeeded(mode: GameMode, difficulty: Difficulty, stage: Int = 0, run: SurvivalRun = SurvivalRun()) {
+        val seed = Random.nextLong(ShareCode.SEEDS)
+        start(mode, difficulty, stage = stage, run = run, seed = seed) { seededPuzzle(mode, difficulty, seed) }
     }
 
     /** Resumes today's challenge, or starts it. Does nothing once it has been completed. */
@@ -98,6 +115,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             GameMode.DAILY -> start(GameMode.DAILY, s.difficulty, s.dailyDate) { dailyPuzzle(s.dailyDate) }
             GameMode.SURVIVAL -> playSurvival()
             GameMode.JOURNEY -> playJourney()
+            GameMode.CHALLENGE -> s.rival?.let { playShared(ShareCode(s.kind, s.difficulty, s.seed, it)) }
+            in VARIANTS -> playVariant(s.mode, s.difficulty)
             else -> newGame(s.mode, s.difficulty)
         }
     }
@@ -107,8 +126,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (GameMode.SURVIVAL in s.saves) return continueGame(GameMode.SURVIVAL)
         val run = s.survivalRun ?: SurvivalRun()
-        val d = survivalDifficulty(run.round)
-        start(GameMode.SURVIVAL, d, stage = run.round, run = run) { SudokuGenerator.generate(d) }
+        startSeeded(GameMode.SURVIVAL, survivalDifficulty(run.round), stage = run.round, run = run)
     }
 
     /** Resumes or starts the first Journey stage that is not cleared yet. */
@@ -123,6 +141,34 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun openJourney() = _state.update { it.copy(showJourney = true) }
     fun closeJourney() = _state.update { it.copy(showJourney = false) }
 
+    fun openVariants() = _state.update { it.copy(showVariants = true) }
+    fun closeVariants() = _state.update { it.copy(showVariants = false) }
+
+    fun openAcademy() = _state.update { it.copy(showAcademy = true) }
+    fun openLesson(t: Technique) = _state.update { it.blank().copy(showAcademy = true, lesson = t) }
+
+    /** Goes from a lesson to the list of lessons, and from there to the menu. */
+    fun closeAcademy() = _state.update { it.copy(showAcademy = it.lesson != null, lesson = null) }
+
+    fun lessonDone(t: Technique) {
+        val done = _state.value.lessonsDone + t
+        store.setLessonsDone(done)
+        _state.update { it.copy(lessonsDone = done) }
+    }
+
+    /** Finished games that can be reviewed, newest first. */
+    fun reviewable(): List<Completion> {
+        val logged = db.logged()
+        return _state.value.history.filter { it.id in logged }.asReversed()
+    }
+
+    fun openReview(game: Completion) {
+        val saved = db.log(game.id) ?: return
+        _state.update { it.copy(review = Review(game, saved)) }
+    }
+
+    fun closeReview() = _state.update { it.copy(review = null) }
+
     /** Leaves a completed challenge for the calendar. */
     fun finishDaily() {
         backToMenu()
@@ -135,6 +181,9 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         date: Long = NO_DATE,
         stage: Int = 0,
         run: SurvivalRun = SurvivalRun(),
+        seed: Long = NO_SEED,
+        kind: GameMode = mode.board,
+        rival: Rival? = null,
         generate: () -> Puzzle,
     ) {
         if (_state.value.loading) return
@@ -143,6 +192,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             val p = withContext(Dispatchers.Default) { generate() }
             undoStack.clear()
             redoStack.clear()
+            log.clear()
             _state.update {
                 it.blank().copy(
                     inGame = true,
@@ -154,6 +204,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                     hintsLeft = run.hints,
                     hintsAtStart = run.hints,
                     difficulty = difficulty,
+                    kind = kind,
+                    layout = p.layout,
+                    seed = seed,
+                    rival = rival,
                     cells = p.puzzle.map { v -> Cell(value = v, given = v != 0) },
                     solution = p.solution.toList(),
                 )
@@ -168,13 +222,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         undoStack.addAll(saved.undo)
         redoStack.clear()
         redoStack.addAll(saved.redo)
+        log.clear()
+        log.addAll(saved.log)
         val g = saved.state
         _state.update {
             it.blank().copy(
                 inGame = true, mode = g.mode, dailyDate = g.dailyDate, difficulty = g.difficulty,
                 cells = g.cells, solution = g.solution, selected = g.selected, notesMode = g.notesMode,
                 mistakes = g.mistakes, hintsLeft = g.hintsLeft, hintsAtStart = g.hintsAtStart, stage = g.stage, lives = g.lives, elapsed = g.elapsed,
-                canUndo = g.canUndo, canRedo = g.canRedo,
+                canUndo = g.canUndo, canRedo = g.canRedo, kind = g.kind, layout = g.layout, seed = g.seed, rival = g.rival,
             )
         }
     }
@@ -188,7 +244,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     /** Saves the game on screen, if there is an unfinished one. */
     private fun persist() {
         val s = _state.value
-        if (s.inGame && !s.loading && s.status == GameStatus.PLAYING) store.save(s, undoStack, redoStack)
+        if (s.inGame && !s.loading && s.status == GameStatus.PLAYING) store.save(s, undoStack, redoStack, log)
     }
 
     fun refreshToday() {
@@ -267,7 +323,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         get() = _state.value.let { it.inGame && it.status == GameStatus.PLAYING && !it.paused && !it.loading }
 
     fun select(index: Int) {
-        if (playable) _state.update { it.copy(selected = index) }
+        if (playable) _state.update { it.copy(selected = index, hint = null) }
     }
 
     fun toggleNotes() {
@@ -278,7 +334,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun input(n: Int) {
         val s = _state.value
         val sel = s.selected
-        if (!playable || sel < 0) return
+        if (!playable || sel < 0 || n > s.layout.size) return
         val cell = s.cells[sel]
         if (cell.given) return
 
@@ -323,9 +379,9 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun autoNotes() {
         val s = _state.value
         if (!playable) return
-        val values = IntArray(81) { s.cells[it].value }
+        val values = IntArray(s.cells.size) { s.cells[it].value }
         val cells = s.cells.mapIndexed { i, c ->
-            if (c.value == 0) c.copy(notes = LogicalSolver.candidates(values, i)) else c
+            if (c.value == 0) c.copy(notes = s.layout.candidates(values, i)) else c
         }
         if (cells == s.cells) return
         vibrate(Haptic.TAP)
@@ -336,6 +392,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         if (!playable) return
         val move = undoStack.removeLastOrNull() ?: return
         redoStack.addLast(move)
+        log += GameLog.Entry(_state.value.elapsed, move.reversed(), again = true)
         showBoard(move.undo(_state.value.cells))
     }
 
@@ -343,34 +400,62 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         if (!playable) return
         val move = redoStack.removeLastOrNull() ?: return
         undoStack.addLast(move)
+        log += GameLog.Entry(_state.value.elapsed, move, again = true)
         showBoard(move.redo(_state.value.cells))
     }
 
+    /** The last hint paid for, and the board it was for. Asking again on the same board is free. */
+    private var lastHint: Pair<List<Cell>, Hint>? = null
+
+    /** Explains the next step. It uses up a hint, and [applyHint] then carries the step out. */
     fun hint() {
         val s = _state.value
-        if (!playable || s.hintsLeft <= 0) return
-        val needsFix = { i: Int -> s.cells[i].value != s.solution[i] }
-        val target = if (s.selected >= 0 && needsFix(s.selected)) {
-            s.selected
-        } else {
-            (0 until 81).filter(needsFix).randomOrNull() ?: return
+        if (!playable || s.hint != null) return
+        val known = lastHint?.takeIf { it.first == s.cells }?.second
+        if (known == null && s.hintsLeft <= 0) return
+        val hint = known ?: findHint(s.layout, s.cells, s.solution, s.selected) ?: return
+        lastHint = s.cells to hint
+        _state.update {
+            it.copy(
+                hint = hint,
+                hintsLeft = if (known == null) it.hintsLeft - 1 else it.hintsLeft,
+                selected = if (hint.wrong >= 0) hint.wrong else hint.step?.place?.first ?: it.selected,
+            )
         }
-        val cells = s.cells.toMutableList()
-        cells[target] = Cell(value = s.solution[target], given = true)
-        if (s.settings.autoRemoveNotes) clearPeerNotes(cells, target, s.solution[target])
+        persist()
+    }
+
+    fun closeHint() = _state.update { it.copy(hint = null) }
+
+    /** Does what the hint on screen explains: fills the cell, removes the notes or clears the wrong number. */
+    fun applyHint() {
+        val s = _state.value
+        val hint = s.hint ?: return
+        if (!playable) return
+        val step = hint.step
+        val cells = if (step == null) {
+            s.cells.toMutableList().also { it[hint.wrong] = Cell() }
+        } else {
+            applyStep(s.layout, s.cells, s.solution, step).toMutableList().also { cells ->
+                step.place?.let { (i, n) -> if (s.settings.autoRemoveNotes) clearPeerNotes(cells, i, n) }
+            }
+        }
+        if (step?.place == null) return applyMove(s.cells, cells)
         record(s.cells, cells)
-        commit(cells, mistakes = s.mistakes, hintsLeft = s.hintsLeft - 1, selected = target)
+        commit(cells, mistakes = s.mistakes, hintsLeft = s.hintsLeft, selected = step.place.first)
     }
 
     // ---- Helpers ----
 
     private fun record(before: List<Cell>, after: List<Cell>) {
-        undoStack.addLast(Move.between(before, after))
+        val move = Move.between(before, after)
+        undoStack.addLast(move)
+        log += GameLog.Entry(_state.value.elapsed, move, again = false)
         redoStack.clear()
     }
 
     private fun showBoard(cells: List<Cell>) {
-        _state.update { it.copy(cells = cells, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty()) }
+        _state.update { it.copy(cells = cells, hint = null, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty()) }
         persist()
     }
 
@@ -393,6 +478,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 cells = cells,
+                hint = null,
                 mistakes = mistakes,
                 lives = lives,
                 hintsLeft = hintsLeft,
@@ -421,7 +507,9 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             correct = s.cells.indices.count { !s.cells[it].given && s.cells[it].value == s.solution[it] },
             dailyDate = s.dailyDate,
             stage = s.stage,
-        ).let(db::add)
+            kind = s.kind,
+            seed = s.seed,
+        ).let { db.add(it, currentLog(s)) }
         store.clear(s.mode)
         val run = when {
             s.mode != GameMode.SURVIVAL -> s.survivalRun
@@ -487,6 +575,12 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The puzzle is what was on the board before the first move. */
+    private fun currentLog(s: GameUiState): GameLog {
+        val start = log.foldRight(s.cells) { e, board -> e.move.undo(board) }
+        return GameLog(s.kind, s.layout, start.map { it.value }, s.solution, log.toList())
+    }
+
     private fun rewardBetween(before: Progression, after: Progression) = Reward(
         xp = after.xp - before.xp,
         coins = after.coinsEarned - before.coinsEarned,
@@ -499,7 +593,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private fun clearPeerNotes(cells: MutableList<Cell>, index: Int, n: Int) {
         val bit = 1 shl n
         for (j in cells.indices) {
-            if (j != index && isPeer(index, j) && (cells[j].notes and bit) != 0) {
+            if (_state.value.layout.isPeer(index, j) && (cells[j].notes and bit) != 0) {
                 cells[j] = cells[j].copy(notes = cells[j].notes and bit.inv())
             }
         }

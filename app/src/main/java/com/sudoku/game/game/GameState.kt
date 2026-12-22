@@ -38,6 +38,19 @@ enum class GameMode {
 
     /** Numbered stages that get harder. */
     JOURNEY,
+
+    /** Small boards without a difficulty ladder. */
+    MINI_4,
+    MINI_6,
+
+    /** Both long diagonals hold every number too. */
+    DIAGONAL,
+
+    /** Cages with sums, and few or no numbers to start with. */
+    KILLER,
+
+    /** A puzzle from another player's code, played to beat their result. */
+    CHALLENGE,
 }
 
 enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Day"), DARK("Night") }
@@ -73,8 +86,13 @@ data class Stats(
 
 enum class GameStatus { PLAYING, WON, LOST }
 
+const val NO_SEED = -1L
+
+/** Another player's result on the same puzzle. */
+data class Rival(val won: Boolean, val seconds: Long, val mistakes: Int, val hints: Int)
+
 /** What the menu shows about an unfinished game. */
-data class SaveInfo(val difficulty: Difficulty, val elapsed: Long, val dailyDate: Long, val stage: Int)
+data class SaveInfo(val difficulty: Difficulty, val elapsed: Long, val dailyDate: Long, val stage: Int, val kind: GameMode)
 
 /** What the game that just ended earned, for the win screen. */
 data class Reward(
@@ -95,6 +113,13 @@ data class GameUiState(
     /** Lives left in Survival. */
     val lives: Int = SURVIVAL_LIVES,
     val difficulty: Difficulty = Difficulty.EASY,
+    /** Whose rules the board follows. Differs from [mode] only in [GameMode.CHALLENGE]. */
+    val kind: GameMode = mode.board,
+    val layout: Layout = Layout.STANDARD,
+    /** Makes this puzzle again with [seededPuzzle], or [NO_SEED] when it cannot be shared. */
+    val seed: Long = NO_SEED,
+    /** The result to beat in [GameMode.CHALLENGE]. */
+    val rival: Rival? = null,
     val cells: List<Cell> = List(81) { Cell() },
     val solution: List<Int> = List(81) { 0 },
     val selected: Int = -1,
@@ -102,6 +127,8 @@ data class GameUiState(
     val mistakes: Int = 0,
     val hintsLeft: Int = MAX_HINTS,
     val hintsAtStart: Int = MAX_HINTS,
+    /** The explanation on screen, if any. */
+    val hint: Hint? = null,
     val elapsed: Long = 0,
     val paused: Boolean = false,
     val status: GameStatus = GameStatus.PLAYING,
@@ -120,6 +147,12 @@ data class GameUiState(
     val showCalendar: Boolean = false,
     val showRewards: Boolean = false,
     val showJourney: Boolean = false,
+    val showVariants: Boolean = false,
+    val showAcademy: Boolean = false,
+    val lesson: Technique? = null,
+    val lessonsDone: Set<Technique> = emptySet(),
+    /** The finished game being reviewed. */
+    val review: Review? = null,
     /** The Survival run to carry on with, when it is between two rounds. */
     val survivalRun: SurvivalRun? = null,
     val stats: Stats = Stats(),
@@ -144,6 +177,7 @@ data class GameUiState(
     /** A game with this player's progress and settings but nothing on the board. */
     fun blank() = GameUiState(
         bestTimes = bestTimes, wins = wins, settings = settings, stats = stats,
-        history = history, progression = progression, dayStreak = dayStreak, ownedPalettes = ownedPalettes, saves = saves, survivalRun = survivalRun, today = today, dailySince = dailySince,
+        history = history, progression = progression, dayStreak = dayStreak, ownedPalettes = ownedPalettes, saves = saves,
+        survivalRun = survivalRun, today = today, dailySince = dailySince, lessonsDone = lessonsDone,
     )
 }

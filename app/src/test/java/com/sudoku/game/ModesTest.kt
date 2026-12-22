@@ -115,6 +115,11 @@ class ModesTest {
             it.execSQL("INSERT INTO completions VALUES (1, 100, 'CLASSIC', 'MEDIUM', 1, 900, 1, 1, 40, -1)")
             it.version = 1
         }
-        HistoryDb(app).use { assertEquals(listOf(game().copy(id = 1)), it.all()) }
+        HistoryDb(app).use { db ->
+            val old = db.all().single()
+            assertEquals(16, old.uid.length)
+            assertEquals(game().copy(id = 1, uid = old.uid), old)
+            assertEquals(emptySet<Long>(), db.logged())
+        }
     }
 }

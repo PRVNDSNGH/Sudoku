@@ -20,6 +20,11 @@ data class Completion(
     val dailyDate: Long = NO_DATE,
     /** Journey stage or Survival round, otherwise 0. */
     val stage: Int = 0,
+    /** The puzzle's rules and seed, so that playing the same shared puzzle again can be recognised. */
+    val kind: GameMode = mode.board,
+    val seed: Long = NO_SEED,
+    /** The same on every device this game is synced to. */
+    val uid: String = "",
     /** Row in [HistoryDb], or 0 before it is saved. */
     val id: Long = 0,
 )

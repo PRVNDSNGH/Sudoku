@@ -1,5 +1,8 @@
 package com.sudoku.game.ui
 
+import com.sudoku.game.game.VARIANTS
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.clickable
 import com.sudoku.game.game.bestSurvivalRound
 import com.sudoku.game.game.journeyCleared
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +66,7 @@ fun StatsScreen(state: GameUiState, vm: GameViewModel) {
             StatCard("Best day streak", dayCount(state.dayStreak.best))
             StatCard("Current win streak", st.streak.toString())
             StatCard("Best win streak", st.bestStreak.toString())
+            RecentGames(state, vm)
             SectionTitle("BY DIFFICULTY")
             Difficulty.entries.forEach { d ->
                 val games = history.filter { it.mode == GameMode.CLASSIC && it.difficulty == d }
@@ -90,6 +94,10 @@ fun StatsScreen(state: GameUiState, vm: GameViewModel) {
             history.filter { it.mode == GameMode.TIME_ATTACK && it.won }.groupBy { it.difficulty }.toSortedMap().forEach { (d, games) ->
                 StatCard("Best ${d.label} timed game", formatTime(games.minOf { it.seconds }), accent = difficultyColor(d.ordinal))
             }
+            history.filter { it.mode in VARIANTS && it.won }.groupBy { it.mode }.toSortedMap().forEach { (mode, games) ->
+                StatCard(mode.label, if (games.size == 1) "1 win" else "${games.size} wins", detail = "best ${formatTime(games.minOf { it.seconds })}")
+            }
+            StatCard("Friends' puzzles won", history.count { it.mode == GameMode.CHALLENGE && it.won }.toString())
             StatCard("Zen puzzles finished", history.count { it.mode == GameMode.ZEN }.toString())
             Text(
                 "Accuracy, hints, day streaks, losses and averages by difficulty count from version 1.2.",
@@ -98,6 +106,22 @@ fun StatsScreen(state: GameUiState, vm: GameViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/** The latest games that can be replayed. */
+@Composable
+private fun RecentGames(state: GameUiState, vm: GameViewModel) {
+    val games = remember(state.history) { vm.reviewable().take(8) }
+    if (games.isEmpty()) return
+    SectionTitle("REPLAY A RECENT GAME")
+    games.forEach { g ->
+        StatCard(
+            "${g.mode.label}  ·  ${g.difficulty.label}",
+            if (g.mode == GameMode.ZEN) "" else formatTime(g.seconds),
+            detail = (if (g.won) "Won" else "Lost") + "  ·  " + if (g.mistakes == 1) "1 mistake" else "${g.mistakes} mistakes",
+            onClick = { vm.openReview(g) },
+        )
     }
 }
 
@@ -117,6 +141,7 @@ private fun StatCard(
     value: String,
     accent: androidx.compose.ui.graphics.Color? = null,
     detail: String = "",
+    onClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Card(
@@ -125,7 +150,7 @@ private fun StatCard(
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         elevation = CardDefaults.cardElevation(2.dp),
     ) {
-        Row(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row((if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)).padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.bodyLarge, color = accent ?: colors.onSurface)
                 if (detail.isNotEmpty()) {
