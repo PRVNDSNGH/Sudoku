@@ -1,0 +1,271 @@
+package com.sudoku.game.game
+
+/**
+ * Solves a board the way a person does, using named techniques and never guessing.
+ * The hardest technique a puzzle needs decides its difficulty.
+ */
+object LogicalSolver {
+
+    /** Last free cell of a unit, or the only place for a digit in a box. */
+    const val BOX_SINGLES = 1
+
+    /** Any naked or hidden single. */
+    const val SINGLES = 2
+
+    /** Locked candidates, naked pairs and hidden pairs. */
+    const val PAIRS = 3
+
+    /** Naked and hidden triples, naked quads, X-wings and XY-wings. */
+    const val TRIPLES = 4
+
+    /** XYZ-wings, swordfish and single-digit colour chains. */
+    const val CHAINS = 5
+
+    private const val ALL = 0x3FE
+
+    private val ROWS = List(9) { r -> IntArray(9) { r * 9 + it } }
+    private val COLS = List(9) { c -> IntArray(9) { it * 9 + c } }
+    private val BOXES = List(9) { b -> IntArray(9) { (b / 3 * 3 + it / 3) * 9 + b % 3 * 3 + it % 3 } }
+    private val UNITS = ROWS + COLS + BOXES
+    private val PEERS = Array(81) { i -> (0 until 81).filter { it != i && isPeer(i, it) }.toIntArray() }
+
+    /** Bitmasks (bits 0..8) of positions within a unit, grouped by how many positions they hold. */
+    private val COMBOS = Array(5) { k -> (0 until 512).filter { Integer.bitCount(it) == k }.toIntArray() }
+
+    /**
+     * Hardest technique level needed to solve [puzzle], or null when it cannot be solved with
+     * techniques up to [maxLevel]. A non-null result also proves that the solution is unique.
+     */
+    fun grade(puzzle: IntArray, maxLevel: Int = CHAINS): Int? {
+        val board = Board(puzzle)
+        var hardest = BOX_SINGLES
+        while (board.empty > 0) {
+            val level = (BOX_SINGLES..maxLevel).firstOrNull { board.step(it) } ?: return null
+            if (level > hardest) hardest = level
+        }
+        return hardest
+    }
+
+    /** Digits (bits 1..9) that fit in the empty cell [index] given the values on the board. */
+    fun candidates(values: IntArray, index: Int): Int {
+        var mask = ALL
+        for (p in PEERS[index]) mask = mask and (1 shl values[p]).inv()
+        return mask
+    }
+
+    private class Board(puzzle: IntArray) {
+        val values = puzzle.copyOf()
+        val cand = IntArray(81) { if (values[it] == 0) candidates(values, it) else 0 }
+        var empty = values.count { it == 0 }
+
+        /** Applies every deduction found by one technique level. False when there was none. */
+        fun step(level: Int): Boolean = when (level) {
+            BOX_SINGLES -> lastCell() || hiddenSingles(BOXES)
+            SINGLES -> nakedSingles() || hiddenSingles(ROWS) || hiddenSingles(COLS)
+            PAIRS -> lockedCandidates() || nakedSubsets(2) || hiddenSubsets(2)
+            TRIPLES -> nakedSubsets(3) || hiddenSubsets(3) || fish(2) || wings(2) || nakedSubsets(4)
+            CHAINS -> wings(3) || fish(3) || colouring()
+            else -> false
+        }
+
+        private fun place(i: Int, digit: Int) {
+            values[i] = digit
+            cand[i] = 0
+            empty--
+            for (p in PEERS[i]) cand[p] = cand[p] and (1 shl digit).inv()
+        }
+
+        private fun remove(i: Int, mask: Int): Boolean {
+            if (cand[i] and mask == 0) return false
+            cand[i] = cand[i] and mask.inv()
+            return true
+        }
+
+        private fun lastCell(): Boolean {
+            for (u in UNITS) {
+                val i = u.singleOrNull { values[it] == 0 } ?: continue
+                if (Integer.bitCount(cand[i]) != 1) continue
+                place(i, Integer.numberOfTrailingZeros(cand[i]))
+                return true
+            }
+            return false
+        }
+
+        private fun nakedSingles(): Boolean {
+            for (i in 0 until 81) if (Integer.bitCount(cand[i]) == 1) {
+                place(i, Integer.numberOfTrailingZeros(cand[i]))
+                return true
+            }
+            return false
+        }
+
+        private fun hiddenSingles(units: List<IntArray>): Boolean {
+            var found = false
+            for (u in units) for (d in 1..9) {
+                val pos = positions(u, d)
+                if (Integer.bitCount(pos) == 1) {
+                    place(u[Integer.numberOfTrailingZeros(pos)], d)
+                    found = true
+                }
+            }
+            return found
+        }
+
+        /** Positions (bits 0..8) in [unit] where [digit] is still possible. */
+        private fun positions(unit: IntArray, digit: Int): Int {
+            var mask = 0
+            for (k in 0 until 9) if (cand[unit[k]] and (1 shl digit) != 0) mask = mask or (1 shl k)
+            return mask
+        }
+
+        /** When a digit's places in one unit all lie in a second unit, clear it from the rest of the second. */
+        private fun lockedCandidates(): Boolean {
+            var found = false
+            for (box in BOXES) for (line in ROWS + COLS) {
+                if (box.none { it in line }) continue
+                for (d in 1..9) {
+                    val bit = 1 shl d
+                    val inBox = box.filter { cand[it] and bit != 0 }
+                    val inLine = line.filter { cand[it] and bit != 0 }
+                    if (inBox.isEmpty() || inLine.isEmpty()) continue
+                    if (inBox.all { it in line }) {
+                        for (i in inLine) if (i !in box) found = remove(i, bit) || found
+                    } else if (inLine.all { it in box }) {
+                        for (i in inBox) if (i !in line) found = remove(i, bit) || found
+                    }
+                }
+            }
+            return found
+        }
+
+        /** k cells of a unit that share only k digits: no other cell of the unit can hold them. */
+        private fun nakedSubsets(k: Int): Boolean {
+            var found = false
+            for (u in UNITS) for (combo in COMBOS[k]) {
+                var union = 0
+                var valid = true
+                for (p in 0 until 9) if (combo and (1 shl p) != 0) {
+                    if (cand[u[p]] == 0) { valid = false; break }
+                    union = union or cand[u[p]]
+                }
+                if (!valid || Integer.bitCount(union) != k) continue
+                for (p in 0 until 9) if (combo and (1 shl p) == 0) found = remove(u[p], union) || found
+            }
+            return found
+        }
+
+        /** k digits that fit in only k cells of a unit: those cells can hold nothing else. */
+        private fun hiddenSubsets(k: Int): Boolean {
+            var found = false
+            val pos = IntArray(9)
+            for (u in UNITS) {
+                for (d in 1..9) pos[d - 1] = positions(u, d)
+                for (combo in COMBOS[k]) {
+                    var cells = 0
+                    var valid = true
+                    for (d in 0 until 9) if (combo and (1 shl d) != 0) {
+                        if (pos[d] == 0) { valid = false; break }
+                        cells = cells or pos[d]
+                    }
+                    if (!valid || Integer.bitCount(cells) != k) continue
+                    val others = ALL and (combo shl 1).inv()
+                    for (p in 0 until 9) if (cells and (1 shl p) != 0) found = remove(u[p], others) || found
+                    if (found) return true // positions are stale now
+                }
+            }
+            return found
+        }
+
+        /** X-wing (k = 2) and swordfish (k = 3), by rows and by columns. */
+        private fun fish(k: Int): Boolean {
+            var found = false
+            for ((base, cover) in listOf(ROWS to COLS, COLS to ROWS)) for (d in 1..9) {
+                val pos = IntArray(9) { positions(base[it], d) }
+                for (combo in COMBOS[k]) {
+                    var union = 0
+                    var valid = true
+                    for (line in 0 until 9) if (combo and (1 shl line) != 0) {
+                        if (pos[line] == 0) { valid = false; break }
+                        union = union or pos[line]
+                    }
+                    if (!valid || Integer.bitCount(union) != k) continue
+                    for (c in 0 until 9) if (union and (1 shl c) != 0) {
+                        for (line in 0 until 9) if (combo and (1 shl line) == 0) {
+                            found = remove(cover[c][line], 1 shl d) || found
+                        }
+                    }
+                }
+            }
+            return found
+        }
+
+        /** XY-wing (size 2) and XYZ-wing (size 3): a pivot and two pincers that all force the same digit z. */
+        private fun wings(size: Int): Boolean {
+            var found = false
+            for (pivot in 0 until 81) {
+                if (Integer.bitCount(cand[pivot]) != size) continue
+                val pincers = PEERS[pivot].filter { Integer.bitCount(cand[it]) == 2 }
+                for (a in pincers) for (b in pincers) {
+                    if (b <= a) continue
+                    val z = cand[a] and cand[b]
+                    if (Integer.bitCount(z) != 1) continue
+                    val all = cand[a] or cand[b]
+                    val fits = if (size == 2) cand[pivot] == (all and z.inv()) else cand[pivot] == all
+                    if (!fits) continue
+                    for (i in PEERS[a]) {
+                        if (i == b || i == pivot || !isPeer(i, b)) continue
+                        if (size == 3 && !isPeer(i, pivot)) continue
+                        found = remove(i, z) || found
+                    }
+                    if (found) return true // candidates are stale now
+                }
+            }
+            return found
+        }
+
+        /**
+         * Links cells where a digit has only two places in a unit, then colours each chain in two
+         * alternating colours. Exactly one colour of a chain holds the digit.
+         */
+        private fun colouring(): Boolean {
+            for (d in 1..9) {
+                val bit = 1 shl d
+                val links = Array(81) { mutableListOf<Int>() }
+                for (u in UNITS) {
+                    val spots = u.filter { cand[it] and bit != 0 }
+                    if (spots.size == 2) {
+                        links[spots[0]] += spots[1]
+                        links[spots[1]] += spots[0]
+                    }
+                }
+                val seen = BooleanArray(81)
+                for (start in 0 until 81) {
+                    if (seen[start] || links[start].isEmpty()) continue
+                    val colours = listOf(mutableListOf<Int>(), mutableListOf<Int>())
+                    val queue = ArrayDeque(listOf(start to 0))
+                    seen[start] = true
+                    while (queue.isNotEmpty()) {
+                        val (cell, colour) = queue.removeFirst()
+                        colours[colour] += cell
+                        for (next in links[cell]) if (!seen[next]) {
+                            seen[next] = true
+                            queue.addLast(next to 1 - colour)
+                        }
+                    }
+                    var found = false
+                    // A colour that appears twice in one unit is false everywhere.
+                    for (group in colours) if (group.any { a -> group.any { b -> a < b && isPeer(a, b) } }) {
+                        for (i in group) found = remove(i, bit) || found
+                    }
+                    // A cell that sees both colours cannot hold the digit.
+                    if (!found) for (i in 0 until 81) {
+                        if (cand[i] and bit == 0 || i in colours[0] || i in colours[1]) continue
+                        if (colours.all { group -> group.any { isPeer(i, it) } }) found = remove(i, bit) || found
+                    }
+                    if (found) return true // links are stale now
+                }
+            }
+            return false
+        }
+    }
+}

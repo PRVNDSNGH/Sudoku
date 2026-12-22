@@ -6,9 +6,10 @@ const val MAX_HINTS = 3
 /** Wins needed on a difficulty to unlock the next one. */
 const val WINS_TO_UNLOCK = 3
 
-/** Easy is always open; every other level needs [WINS_TO_UNLOCK] wins on the previous one. */
+/** Beginner and Easy are always open; every other level needs [WINS_TO_UNLOCK] wins on the previous one. */
 fun isUnlocked(d: Difficulty, wins: Map<Difficulty, Int>): Boolean {
-    val prev = Difficulty.entries.getOrNull(d.ordinal - 1) ?: return true
+    if (d <= Difficulty.EASY) return true
+    val prev = Difficulty.entries[d.ordinal - 1]
     return (wins[prev] ?: 0) >= WINS_TO_UNLOCK
 }
 
@@ -19,11 +20,23 @@ data class Cell(
     val notes: Int = 0,
 )
 
+/** Each mode keeps its own unfinished game. Saved data uses the names, so never rename an entry. */
+enum class GameMode {
+    CLASSIC,
+
+    /** One shared puzzle per date. */
+    DAILY,
+
+    /** No timer, no mistake limit, and no effect on records, unlocks or win streaks. */
+    ZEN,
+}
+
 enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Day"), DARK("Night") }
 
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val sound: Boolean = true,
+    val haptics: Boolean = true,
     val showTimer: Boolean = true,
     val mistakeLimit: Boolean = true,
     val showWrong: Boolean = true,
@@ -45,10 +58,14 @@ data class Stats(
 
 enum class GameStatus { PLAYING, WON, LOST }
 
+/** What the menu shows about an unfinished game. */
+data class SaveInfo(val difficulty: Difficulty, val elapsed: Long, val dailyDate: Long)
+
 data class GameUiState(
     val inGame: Boolean = false,
     val loading: Boolean = false,
-    val hasGame: Boolean = false,
+    val mode: GameMode = GameMode.CLASSIC,
+    val dailyDate: Long = NO_DATE,
     val difficulty: Difficulty = Difficulty.EASY,
     val cells: List<Cell> = List(81) { Cell() },
     val solution: List<Int> = List(81) { 0 },
@@ -60,6 +77,7 @@ data class GameUiState(
     val paused: Boolean = false,
     val status: GameStatus = GameStatus.PLAYING,
     val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val newRecord: Boolean = false,
     val bestTimes: Map<Difficulty, Long> = emptyMap(),
     val wins: Map<Difficulty, Int> = emptyMap(),
@@ -67,5 +85,18 @@ data class GameUiState(
     val settings: Settings = Settings(),
     val showSettings: Boolean = false,
     val showStats: Boolean = false,
+    val showCalendar: Boolean = false,
     val stats: Stats = Stats(),
-)
+    val history: List<Completion> = emptyList(),
+    val saves: Map<GameMode, SaveInfo> = emptyMap(),
+    val today: Long = 0,
+    val dailySince: Long = 0,
+) {
+    val mistakesLimited: Boolean get() = settings.mistakeLimit && mode != GameMode.ZEN
+
+    /** A game with this player's progress and settings but nothing on the board. */
+    fun blank() = GameUiState(
+        bestTimes = bestTimes, wins = wins, settings = settings, stats = stats,
+        history = history, saves = saves, today = today, dailySince = dailySince,
+    )
+}

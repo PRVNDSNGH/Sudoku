@@ -1,0 +1,259 @@
+package com.sudoku.game
+
+import android.app.Application
+import android.content.Context
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import com.sudoku.game.game.Difficulty
+import com.sudoku.game.game.GameMode
+import com.sudoku.game.game.GameStatus
+import com.sudoku.game.game.GameUiState
+import com.sudoku.game.game.GameViewModel
+import com.sudoku.game.game.LogicalSolver
+import com.sudoku.game.game.completedDailies
+import com.sudoku.game.game.currentDayStreak
+import com.sudoku.game.game.streakDays
+import java.time.Duration
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+
+@RunWith(RobolectricTestRunner::class)
+class GameViewModelTest {
+
+    private val app: Application = ApplicationProvider.getApplicationContext()
+    private var today = 30_000L
+    private val vm = newApp()
+    private val s: GameUiState get() = vm.state.value
+
+    /** A new view model reads everything back from storage, like a restarted app. */
+    private fun newApp() = GameViewModel(app).also { it.clock = { today }; it.refreshToday() }
+
+    private fun GameViewModel.awaitGame() {
+        val end = System.currentTimeMillis() + 20_000
+        while (state.value.loading && System.currentTimeMillis() < end) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertFalse(state.value.loading)
+    }
+
+    private fun play(mode: GameMode, d: Difficulty = Difficulty.EASY) {
+        vm.newGame(mode, d)
+        vm.awaitGame()
+    }
+
+    private fun daily() {
+        vm.playDaily()
+        vm.awaitGame()
+    }
+
+    private fun blanks() = s.cells.indices.filter { s.cells[it].value != s.solution[it] }
+    private fun enter(i: Int, n: Int) { vm.select(i); vm.input(n) }
+    private fun right(i: Int) = enter(i, s.solution[i])
+    private fun wrong(i: Int) = enter(i, s.solution[i] % 9 + 1)
+    private fun solve() = blanks().forEach(::right)
+    private fun seconds(n: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(n))
+
+    @Test
+    fun undoAndRedoHaveNoLimitAndSurviveRestart() {
+        play(GameMode.CLASSIC)
+        val start = s.cells
+        val cell = blanks().first()
+        vm.select(cell)
+        vm.toggleNotes()
+        repeat(251) { vm.input(it % 9 + 1) }
+        vm.toggleNotes()
+        right(cell)
+        val end = s.cells
+        repeat(100) { vm.undo() }
+        val middle = s.cells
+
+        val again = newApp()
+        again.continueGame(GameMode.CLASSIC)
+        assertEquals(middle, again.state.value.cells)
+        repeat(100) { again.redo() }
+        assertEquals(end, again.state.value.cells)
+        assertFalse(again.state.value.canRedo)
+        repeat(252) { again.undo() }
+        assertEquals(start, again.state.value.cells)
+        assertFalse(again.state.value.canUndo)
+    }
+
+    @Test
+    fun aNewMoveClearsRedo() {
+        play(GameMode.CLASSIC)
+        val (a, b) = blanks()
+        right(a)
+        vm.undo()
+        assertTrue(s.canRedo)
+        right(b)
+        assertFalse(s.canRedo)
+    }
+
+    @Test
+    fun automaticNotesMatchTheRulesAndUndoInOneStep() {
+        play(GameMode.CLASSIC)
+        val before = s.cells
+        vm.autoNotes()
+        val values = IntArray(81) { s.cells[it].value }
+        for (i in blanks()) {
+            assertEquals(LogicalSolver.candidates(values, i), s.cells[i].notes)
+            assertTrue(s.cells[i].notes and (1 shl s.solution[i]) != 0)
+        }
+        vm.undo()
+        assertEquals(before, s.cells)
+    }
+
+    @Test
+    fun restartKeepsTheWholeSession() {
+        play(GameMode.CLASSIC)
+        wrong(blanks().first())
+        vm.hint()
+        vm.autoNotes()
+        vm.toggleNotes()
+        seconds(5)
+        vm.onAppBackground()
+        val saved = s
+
+        val again = newApp()
+        assertEquals(Difficulty.EASY, again.state.value.saves[GameMode.CLASSIC]?.difficulty)
+        again.continueGame(GameMode.CLASSIC)
+        val r = again.state.value
+        assertEquals(saved.cells, r.cells)
+        assertEquals(5L, r.elapsed)
+        assertEquals(saved.selected, r.selected)
+        assertEquals(listOf(1, 2, true), listOf(r.mistakes, r.hintsLeft, r.notesMode))
+        assertEquals(saved.settings, r.settings)
+    }
+
+    @Test
+    fun aGameSavedByVersion110StillOpens() {
+        val solution = "534678912672195348198342567859761423426853791713924856961537284287419635345286179"
+        val values = "0" + solution.drop(1)
+        app.getSharedPreferences("sudoku", Context.MODE_PRIVATE).edit()
+            .putBoolean("has_game", true).putString("difficulty", "EXPERT")
+            .putString("values", values).putString("givens", values.map { if (it == '0') '0' else '1' }.joinToString(""))
+            .putString("notes", List(81) { 0 }.joinToString(",")).putString("solution", solution)
+            .putInt("mistakes", 2).putInt("hints", 1).putLong("elapsed", 90)
+            .putInt("wins_EASY", 3).putInt("st_won", 7).putLong("best_EASY", 200)
+            .commit()
+        val old = newApp()
+        assertEquals(7, old.state.value.stats.won)
+        old.continueGame(GameMode.CLASSIC)
+        assertEquals(Difficulty.EXPERT, old.state.value.difficulty)
+        old.select(0)
+        old.input(5)
+        assertEquals(GameStatus.WON, old.state.value.status)
+        assertEquals(8, old.state.value.stats.won)
+        assertEquals(200L, old.state.value.bestTimes[Difficulty.EASY])
+        assertEquals(90L, old.state.value.bestTimes[Difficulty.EXPERT])
+    }
+
+    @Test
+    fun zenHasNoTimerNoLimitAndNoRecords() {
+        play(GameMode.ZEN)
+        val cell = blanks().first()
+        repeat(5) { wrong(cell); vm.erase() }
+        seconds(10)
+        assertEquals(GameStatus.PLAYING, s.status)
+        assertEquals(0L, s.elapsed)
+        solve()
+        assertEquals(GameStatus.WON, s.status)
+        assertEquals(0, s.stats.won)
+        assertTrue(s.bestTimes.isEmpty())
+        assertEquals(0, s.wins[Difficulty.EASY])
+        assertEquals("a Zen puzzle still counts as a day played", 1, currentDayStreak(streakDays(s.history), today))
+    }
+
+    @Test
+    fun eachModeKeepsItsOwnGame() {
+        play(GameMode.CLASSIC)
+        right(blanks().first())
+        val classic = s.cells
+        vm.backToMenu()
+        daily()
+        vm.backToMenu()
+        play(GameMode.ZEN)
+        vm.backToMenu()
+        assertEquals(GameMode.entries.toSet(), s.saves.keys)
+        vm.continueGame(GameMode.CLASSIC)
+        assertEquals(classic, s.cells)
+    }
+
+    @Test
+    fun dailyIsTheSameAllDayAndCompletesOnce() {
+        daily()
+        val puzzle = s.cells
+        repeat(3) { wrong(blanks().first()); vm.erase() }
+        assertEquals(GameStatus.LOST, s.status)
+        vm.playAgain()
+        vm.awaitGame()
+        assertEquals(puzzle, s.cells)
+        solve()
+        assertEquals(setOf(today), completedDailies(s.history))
+        assertEquals(listOf(1, 1), listOf(s.stats.won, s.stats.lost))
+        vm.finishDaily()
+        assertTrue(s.showCalendar)
+        daily()
+        assertFalse("already completed", s.inGame)
+
+        assertEquals(setOf(today), completedDailies(newApp().state.value.history))
+        today++
+        daily()
+        assertTrue(s.inGame)
+        assertTrue(puzzle != s.cells)
+    }
+
+    @Test
+    fun yesterdaysUnfinishedDailyIsReplaced() {
+        daily()
+        vm.backToMenu()
+        today++
+        daily()
+        assertEquals(today, s.dailyDate)
+    }
+
+    @Test
+    fun completionRecordsWhatHappened() {
+        play(GameMode.CLASSIC)
+        val empty = blanks().size
+        vm.hint()
+        wrong(blanks().first())
+        seconds(3)
+        solve()
+        val c = s.history.single()
+        assertEquals(listOf(1, 1, empty - 1), listOf(c.mistakes, c.hints, c.correct))
+        assertEquals(3L, c.seconds)
+        assertTrue(s.newRecord)
+        assertNull("finished games are not resumable", s.saves[GameMode.CLASSIC])
+        assertEquals(s.history, newApp().state.value.history)
+    }
+
+    @Test
+    fun threeWinsUnlockTheNextLevel() {
+        repeat(3) {
+            assertNull(s.justUnlocked)
+            play(GameMode.CLASSIC)
+            solve()
+        }
+        assertEquals(Difficulty.MEDIUM, s.justUnlocked)
+        vm.newGame(GameMode.CLASSIC, Difficulty.HARD)
+        assertFalse("still locked", s.loading)
+    }
+
+    @Test
+    fun leavingWhileLoadingStaysOnTheMenu() {
+        vm.newGame(GameMode.CLASSIC, Difficulty.EASY)
+        vm.backToMenu()
+        Thread.sleep(200)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(s.inGame || s.loading)
+        assertTrue(s.saves.isEmpty())
+    }
+}
