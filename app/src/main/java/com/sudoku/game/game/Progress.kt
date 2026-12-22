@@ -18,6 +18,10 @@ data class Completion(
     val correct: Int,
     /** The challenge this game was for, or [NO_DATE] outside [GameMode.DAILY]. */
     val dailyDate: Long = NO_DATE,
+    /** Journey stage or Survival round, otherwise 0. */
+    val stage: Int = 0,
+    /** Row in [HistoryDb], or 0 before it is saved. */
+    val id: Long = 0,
 )
 
 const val NO_DATE = -1L

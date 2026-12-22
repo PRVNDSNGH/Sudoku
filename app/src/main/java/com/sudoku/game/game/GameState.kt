@@ -29,6 +29,15 @@ enum class GameMode {
 
     /** No timer, no mistake limit, and no effect on records, unlocks or win streaks. */
     ZEN,
+
+    /** The puzzle must be finished before [timeLimit] runs out. */
+    TIME_ATTACK,
+
+    /** Puzzle after puzzle on one set of lives and hints. */
+    SURVIVAL,
+
+    /** Numbered stages that get harder. */
+    JOURNEY,
 }
 
 enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Day"), DARK("Night") }
@@ -38,6 +47,11 @@ data class Settings(
     val palette: Palette = Palette.CLASSIC,
     val sound: Boolean = true,
     val haptics: Boolean = true,
+    val dailyReminder: Boolean = false,
+    val streakReminder: Boolean = false,
+    /** Reminder times, in minutes after midnight. */
+    val dailyReminderAt: Int = 9 * 60,
+    val streakReminderAt: Int = 20 * 60,
     val showTimer: Boolean = true,
     val mistakeLimit: Boolean = true,
     val showWrong: Boolean = true,
@@ -60,7 +74,7 @@ data class Stats(
 enum class GameStatus { PLAYING, WON, LOST }
 
 /** What the menu shows about an unfinished game. */
-data class SaveInfo(val difficulty: Difficulty, val elapsed: Long, val dailyDate: Long)
+data class SaveInfo(val difficulty: Difficulty, val elapsed: Long, val dailyDate: Long, val stage: Int)
 
 /** What the game that just ended earned, for the win screen. */
 data class Reward(
@@ -77,6 +91,9 @@ data class GameUiState(
     val loading: Boolean = false,
     val mode: GameMode = GameMode.CLASSIC,
     val dailyDate: Long = NO_DATE,
+    val stage: Int = 0,
+    /** Lives left in Survival. */
+    val lives: Int = SURVIVAL_LIVES,
     val difficulty: Difficulty = Difficulty.EASY,
     val cells: List<Cell> = List(81) { Cell() },
     val solution: List<Int> = List(81) { 0 },
@@ -84,6 +101,7 @@ data class GameUiState(
     val notesMode: Boolean = false,
     val mistakes: Int = 0,
     val hintsLeft: Int = MAX_HINTS,
+    val hintsAtStart: Int = MAX_HINTS,
     val elapsed: Long = 0,
     val paused: Boolean = false,
     val status: GameStatus = GameStatus.PLAYING,
@@ -101,6 +119,9 @@ data class GameUiState(
     val showStats: Boolean = false,
     val showCalendar: Boolean = false,
     val showRewards: Boolean = false,
+    val showJourney: Boolean = false,
+    /** The Survival run to carry on with, when it is between two rounds. */
+    val survivalRun: SurvivalRun? = null,
     val stats: Stats = Stats(),
     val history: List<Completion> = emptyList(),
     val progression: Progression = Progression(),
@@ -110,7 +131,10 @@ data class GameUiState(
     val today: Long = 0,
     val dailySince: Long = 0,
 ) {
-    val mistakesLimited: Boolean get() = settings.mistakeLimit && mode != GameMode.ZEN
+    val mistakesLimited: Boolean get() = settings.mistakeLimit && mode != GameMode.ZEN && mode != GameMode.SURVIVAL
+
+    /** Seconds left in Time Attack, or null in modes without a limit. */
+    val timeLeft: Long? get() = if (mode == GameMode.TIME_ATTACK) (difficulty.timeLimit - elapsed).coerceAtLeast(0) else null
 
     /** Coins earned minus the price of every theme bought. */
     val coins: Int get() = progression.coinsEarned - ownedPalettes.sumOf { it.cost }
@@ -120,6 +144,6 @@ data class GameUiState(
     /** A game with this player's progress and settings but nothing on the board. */
     fun blank() = GameUiState(
         bestTimes = bestTimes, wins = wins, settings = settings, stats = stats,
-        history = history, progression = progression, dayStreak = dayStreak, ownedPalettes = ownedPalettes, saves = saves, today = today, dailySince = dailySince,
+        history = history, progression = progression, dayStreak = dayStreak, ownedPalettes = ownedPalettes, saves = saves, survivalRun = survivalRun, today = today, dailySince = dailySince,
     )
 }

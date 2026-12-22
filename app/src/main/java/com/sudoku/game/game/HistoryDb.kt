@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** Every finished game, oldest first. Streaks, the calendar and statistics are worked out from it. */
-class HistoryDb(context: Context) : SQLiteOpenHelper(context, "history.db", null, 1) {
+class HistoryDb(context: Context) : SQLiteOpenHelper(context, "history.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -23,11 +23,19 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "history.db", null
                 daily_date INTEGER NOT NULL
             )""",
         )
+        addStage(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) addStage(db)
+    }
 
-    fun add(c: Completion) {
+    private fun addStage(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE completions ADD COLUMN stage INTEGER NOT NULL DEFAULT 0")
+    }
+
+    /** Saves [c] and returns it with its row id. */
+    fun add(c: Completion): Completion {
         val row = ContentValues().apply {
             put("day", c.day)
             put("mode", c.mode.name)
@@ -38,12 +46,13 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "history.db", null
             put("hints", c.hints)
             put("correct", c.correct)
             put("daily_date", c.dailyDate)
+            put("stage", c.stage)
         }
-        writableDatabase.insertOrThrow("completions", null, row)
+        return c.copy(id = writableDatabase.insertOrThrow("completions", null, row))
     }
 
     fun all(): List<Completion> = readableDatabase.rawQuery(
-        "SELECT day, mode, difficulty, won, seconds, mistakes, hints, correct, daily_date FROM completions ORDER BY id",
+        "SELECT day, mode, difficulty, won, seconds, mistakes, hints, correct, daily_date, stage, id FROM completions ORDER BY id",
         null,
     ).use { q ->
         buildList {
@@ -59,6 +68,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "history.db", null
                         hints = q.getInt(6),
                         correct = q.getInt(7),
                         dailyDate = q.getLong(8),
+                        stage = q.getInt(9),
+                        id = q.getLong(10),
                     ),
                 )
             }

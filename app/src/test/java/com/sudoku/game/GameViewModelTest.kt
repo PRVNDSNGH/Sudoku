@@ -12,6 +12,9 @@ import com.sudoku.game.game.GameViewModel
 import com.sudoku.game.game.LogicalSolver
 import com.sudoku.game.game.Palette
 import com.sudoku.game.game.completedDailies
+import com.sudoku.game.game.SurvivalRun
+import com.sudoku.game.game.bestSurvivalRound
+import com.sudoku.game.game.journeyCleared
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -180,7 +183,7 @@ class GameViewModelTest {
         vm.backToMenu()
         play(GameMode.ZEN)
         vm.backToMenu()
-        assertEquals(GameMode.entries.toSet(), s.saves.keys)
+        assertEquals(setOf(GameMode.CLASSIC, GameMode.DAILY, GameMode.ZEN), s.saves.keys)
         vm.continueGame(GameMode.CLASSIC)
         assertEquals(classic, s.cells)
     }
@@ -305,5 +308,66 @@ class GameViewModelTest {
         val again = newApp().state.value
         assertEquals(s.coins, again.coins)
         assertEquals(Palette.OCEAN, again.settings.palette)
+    }
+
+    @Test
+    fun timeAttackEndsWhenTheClockDoes() {
+        play(GameMode.TIME_ATTACK, Difficulty.BEGINNER)
+        seconds(299)
+        assertEquals(1L, s.timeLeft)
+        assertEquals(GameStatus.PLAYING, s.status)
+        seconds(5)
+        assertEquals(GameStatus.LOST, s.status)
+        assertEquals(300L, s.history.single().seconds)
+        assertTrue(newApp().state.value.saves.isEmpty())
+        play(GameMode.TIME_ATTACK, Difficulty.BEGINNER)
+        solve()
+        assertEquals(GameStatus.WON, s.status)
+        assertTrue("classic records are separate", s.bestTimes.isEmpty())
+    }
+
+    @Test
+    fun survivalCarriesLivesAndHintsAcrossRoundsAndRestarts() {
+        vm.playSurvival()
+        vm.awaitGame()
+        wrong(blanks().first())
+        vm.hint()
+        solve()
+        assertEquals(GameStatus.WON, s.status)
+        val again = newApp()
+        assertEquals(SurvivalRun(2, 2, 2), again.state.value.survivalRun)
+
+        vm.playAgain()
+        vm.awaitGame()
+        assertEquals(listOf(2, 2, 2), listOf(s.stage, s.lives, s.hintsLeft))
+        wrong(blanks().first())
+        vm.backToMenu()
+        vm.playSurvival()
+        assertEquals(1, s.lives)
+        wrong(blanks().last())
+        assertEquals(GameStatus.LOST, s.status)
+        assertEquals(1, bestSurvivalRound(s.history))
+        assertEquals("hints of round 2 only", 0, s.history.last().hints)
+        vm.playAgain()
+        vm.awaitGame()
+        assertEquals(listOf(1, 3, 3), listOf(s.stage, s.lives, s.hintsLeft))
+    }
+
+    @Test
+    fun journeyMovesOnOnlyAfterAWin() {
+        vm.playJourney()
+        vm.awaitGame()
+        val first = s.cells
+        repeat(3) { wrong(blanks().first()); vm.erase() }
+        assertEquals(GameStatus.LOST, s.status)
+        vm.playAgain()
+        vm.awaitGame()
+        assertEquals(1, s.stage)
+        assertEquals(first, s.cells)
+        solve()
+        vm.playAgain()
+        vm.awaitGame()
+        assertEquals(2, s.stage)
+        assertEquals(1, journeyCleared(newApp().state.value.history))
     }
 }

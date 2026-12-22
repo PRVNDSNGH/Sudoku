@@ -20,6 +20,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Modes where the player picks the difficulty. */
+val PICKED_MODES = listOf(GameMode.CLASSIC, GameMode.TIME_ATTACK, GameMode.ZEN)
+
 /** Vibration the screen should play. */
 enum class Haptic { TAP, ERROR, WIN }
 
@@ -35,7 +38,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         GameUiState(
             bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings(), stats = store.stats(),
             history = db.all(), saves = store.saves(), today = clock(), dailySince = store.dailySince(clock()),
-            ownedPalettes = store.ownedPalettes(),
+            ownedPalettes = store.ownedPalettes(), survivalRun = store.survivalRun(),
         ).withProgress(),
     )
 
@@ -57,6 +60,12 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 val s = _state.value
                 if (s.inGame && !s.paused && !s.loading && s.status == GameStatus.PLAYING && s.mode != GameMode.ZEN) {
                     _state.update { it.copy(elapsed = it.elapsed + 1) }
+                    if (_state.value.timeLeft == 0L) {
+                        _state.update { it.copy(status = GameStatus.LOST, canUndo = false, canRedo = false) }
+                        beep(ToneGenerator.TONE_PROP_NACK, 300)
+                        vibrate(Haptic.ERROR)
+                        finish()
+                    }
                 }
             }
         }
@@ -65,8 +74,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Navigation ----
 
     fun newGame(mode: GameMode, difficulty: Difficulty) {
-        if (mode == GameMode.DAILY || !isUnlocked(difficulty, _state.value.wins)) return
-        start(mode, difficulty, NO_DATE) { SudokuGenerator.generate(difficulty) }
+        if (mode !in PICKED_MODES || !isUnlocked(difficulty, _state.value.wins)) return
+        start(mode, difficulty) { SudokuGenerator.generate(difficulty) }
     }
 
     /** Resumes today's challenge, or starts it. Does nothing once it has been completed. */
@@ -87,9 +96,32 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         when (s.mode) {
             GameMode.DAILY -> start(GameMode.DAILY, s.difficulty, s.dailyDate) { dailyPuzzle(s.dailyDate) }
+            GameMode.SURVIVAL -> playSurvival()
+            GameMode.JOURNEY -> playJourney()
             else -> newGame(s.mode, s.difficulty)
         }
     }
+
+    /** Resumes the Survival run, or starts a new one. */
+    fun playSurvival() {
+        val s = _state.value
+        if (GameMode.SURVIVAL in s.saves) return continueGame(GameMode.SURVIVAL)
+        val run = s.survivalRun ?: SurvivalRun()
+        val d = survivalDifficulty(run.round)
+        start(GameMode.SURVIVAL, d, stage = run.round, run = run) { SudokuGenerator.generate(d) }
+    }
+
+    /** Resumes or starts the first Journey stage that is not cleared yet. */
+    fun playJourney() {
+        val s = _state.value
+        val stage = journeyCleared(s.history) + 1
+        if (stage > JOURNEY_STAGES) return backToMenu()
+        if (s.saves[GameMode.JOURNEY]?.stage == stage) return continueGame(GameMode.JOURNEY)
+        start(GameMode.JOURNEY, journeyDifficulty(stage), stage = stage) { journeyPuzzle(stage) }
+    }
+
+    fun openJourney() = _state.update { it.copy(showJourney = true) }
+    fun closeJourney() = _state.update { it.copy(showJourney = false) }
 
     /** Leaves a completed challenge for the calendar. */
     fun finishDaily() {
@@ -97,7 +129,14 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         openCalendar()
     }
 
-    private fun start(mode: GameMode, difficulty: Difficulty, date: Long, generate: () -> Puzzle) {
+    private fun start(
+        mode: GameMode,
+        difficulty: Difficulty,
+        date: Long = NO_DATE,
+        stage: Int = 0,
+        run: SurvivalRun = SurvivalRun(),
+        generate: () -> Puzzle,
+    ) {
         if (_state.value.loading) return
         _state.update { it.blank().copy(inGame = true, loading = true) }
         generating = viewModelScope.launch {
@@ -110,6 +149,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                     paused = it.paused, // the app may have gone to the background meanwhile
                     mode = mode,
                     dailyDate = date,
+                    stage = stage,
+                    lives = run.lives,
+                    hintsLeft = run.hints,
+                    hintsAtStart = run.hints,
                     difficulty = difficulty,
                     cells = p.puzzle.map { v -> Cell(value = v, given = v != 0) },
                     solution = p.solution.toList(),
@@ -130,7 +173,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             it.blank().copy(
                 inGame = true, mode = g.mode, dailyDate = g.dailyDate, difficulty = g.difficulty,
                 cells = g.cells, solution = g.solution, selected = g.selected, notesMode = g.notesMode,
-                mistakes = g.mistakes, hintsLeft = g.hintsLeft, elapsed = g.elapsed,
+                mistakes = g.mistakes, hintsLeft = g.hintsLeft, hintsAtStart = g.hintsAtStart, stage = g.stage, lives = g.lives, elapsed = g.elapsed,
                 canUndo = g.canUndo, canRedo = g.canRedo,
             )
         }
@@ -166,6 +209,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         val updated = change(_state.value.settings)
         store.saveSettings(updated)
         _state.update { it.copy(settings = updated) }
+        Reminders.schedule(getApplication(), updated)
     }
 
     fun openRewards() = _state.update { it.copy(showRewards = true) }
@@ -338,16 +382,19 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun commit(cells: List<Cell>, mistakes: Int, hintsLeft: Int, selected: Int) {
         val s = _state.value
+        val lives = s.lives - (mistakes - s.mistakes)
         val solved = cells.indices.all { cells[it].value == s.solution[it] }
         val status = when {
             solved -> GameStatus.WON
             s.mistakesLimited && mistakes >= MAX_MISTAKES -> GameStatus.LOST
+            s.mode == GameMode.SURVIVAL && lives <= 0 -> GameStatus.LOST
             else -> GameStatus.PLAYING
         }
         _state.update {
             it.copy(
                 cells = cells,
                 mistakes = mistakes,
+                lives = lives,
                 hintsLeft = hintsLeft,
                 selected = selected,
                 status = status,
@@ -370,12 +417,18 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             won = won,
             seconds = s.elapsed,
             mistakes = s.mistakes,
-            hints = MAX_HINTS - s.hintsLeft,
+            hints = s.hintsAtStart - s.hintsLeft,
             correct = s.cells.indices.count { !s.cells[it].given && s.cells[it].value == s.solution[it] },
             dailyDate = s.dailyDate,
-        )
-        db.add(result)
+            stage = s.stage,
+        ).let(db::add)
         store.clear(s.mode)
+        val run = when {
+            s.mode != GameMode.SURVIVAL -> s.survivalRun
+            won -> SurvivalRun(s.stage).next(s.lives, s.hintsLeft)
+            else -> null
+        }
+        if (s.mode == GameMode.SURVIVAL) store.setSurvivalRun(run)
 
         var stats = s.stats
         if (s.mode != GameMode.ZEN) {
@@ -429,6 +482,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 justUnlocked = justUnlocked,
                 history = it.history + result,
                 saves = it.saves - it.mode,
+                survivalRun = run,
             ).withProgress().let { after -> after.copy(reward = rewardBetween(it.progression, after.progression)) }
         }
     }

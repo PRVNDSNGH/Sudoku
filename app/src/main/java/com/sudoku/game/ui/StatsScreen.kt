@@ -1,5 +1,7 @@
 package com.sudoku.game.ui
 
+import com.sudoku.game.game.bestSurvivalRound
+import com.sudoku.game.game.journeyCleared
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,6 +55,9 @@ fun StatsScreen(state: GameUiState, vm: GameViewModel) {
             StatCard("Hints used", history.sumOf { it.hints }.toString())
             StatCard("Wins with no mistakes", st.flawless.toString())
             StatCard("Average time", if (st.won == 0) "–" else formatTime(st.averageSeconds))
+            SectionTitle("PROGRESS")
+            ProgressCharts(state)
+            ActivityHeatmap(state)
             SectionTitle("STREAKS")
             StatCard("Current day streak", dayCount(state.dayStreak.current))
             StatCard("Best day streak", dayCount(state.dayStreak.best))
@@ -79,6 +84,11 @@ fun StatsScreen(state: GameUiState, vm: GameViewModel) {
             StatCard("Daily challenges completed", completedDailies(history).size.toString())
             history.filter { it.mode == GameMode.DAILY && it.won }.groupBy { it.difficulty }.toSortedMap().forEach { (d, games) ->
                 StatCard("Best ${d.label} daily", formatTime(games.minOf { it.seconds }), accent = difficultyColor(d.ordinal))
+            }
+            StatCard("Journey stages cleared", journeyCleared(history).toString())
+            StatCard("Best Survival round", bestSurvivalRound(history).toString())
+            history.filter { it.mode == GameMode.TIME_ATTACK && it.won }.groupBy { it.difficulty }.toSortedMap().forEach { (d, games) ->
+                StatCard("Best ${d.label} timed game", formatTime(games.minOf { it.seconds }), accent = difficultyColor(d.ordinal))
             }
             StatCard("Zen puzzles finished", history.count { it.mode == GameMode.ZEN }.toString())
             Text(

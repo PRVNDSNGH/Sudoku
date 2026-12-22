@@ -2,6 +2,18 @@
 
 package com.sudoku.game.ui
 
+import java.time.format.FormatStyle
+import java.time.format.DateTimeFormatter
+import java.time.LocalTime
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material3.TimeInput
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.os.Build
+import android.Manifest
+import com.sudoku.game.game.Reminders
+import com.sudoku.game.game.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -98,6 +110,7 @@ fun SettingsScreen(state: GameUiState, vm: GameViewModel) {
                 SwitchRow("Sound effects", settings.sound) { v -> vm.updateSettings { it.copy(sound = v) } }
                 SwitchRow("Vibration", settings.haptics) { v -> vm.updateSettings { it.copy(haptics = v) } }
             }
+            Section("Reminders") { ReminderSettings(settings, vm) }
             Section("Gameplay") {
                 SwitchRow("Limit mistakes to 3", settings.mistakeLimit) { v -> vm.updateSettings { it.copy(mistakeLimit = v) } }
                 SwitchRow("Mark wrong numbers", settings.showWrong) { v -> vm.updateSettings { it.copy(showWrong = v) } }
@@ -175,5 +188,60 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Asks for notification permission the first time a reminder is switched on. */
+@Composable
+private fun ReminderSettings(settings: Settings, vm: GameViewModel) {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<((Settings) -> Settings)?>(null) }
+    var refused by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        refused = !granted
+        if (granted) pending?.let(vm::updateSettings)
+        pending = null
+    }
+    fun change(on: Boolean, update: (Settings) -> Settings) {
+        if (!on || Reminders.canNotify(context)) {
+            refused = false
+            vm.updateSettings(update)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pending = update
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    SwitchRow("Daily challenge", settings.dailyReminder) { on -> change(on) { it.copy(dailyReminder = on) } }
+    if (settings.dailyReminder) TimeRow(settings.dailyReminderAt) { at -> vm.updateSettings { it.copy(dailyReminderAt = at) } }
+    SwitchRow("Streak at risk", settings.streakReminder) { on -> change(on) { it.copy(streakReminder = on) } }
+    if (settings.streakReminder) TimeRow(settings.streakReminderAt) { at -> vm.updateSettings { it.copy(streakReminderAt = at) } }
+    Text(
+        if (refused) "Allow notifications for Sudoku in your phone's settings to get reminders."
+        else "You are only reminded when the challenge or your streak still needs you.",
+        Modifier.padding(bottom = 6.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = if (refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun TimeRow(minutes: Int, onChange: (Int) -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    val format = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Time", Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = { editing = true }) { Text(LocalTime.of(minutes / 60, minutes % 60).format(format)) }
+    }
+    if (editing) {
+        val picker = rememberTimePickerState(minutes / 60, minutes % 60)
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Reminder time") },
+            text = { TimeInput(picker) },
+            confirmButton = {
+                TextButton(onClick = { editing = false; onChange(picker.hour * 60 + picker.minute) }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
+        )
     }
 }
