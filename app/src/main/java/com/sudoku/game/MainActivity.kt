@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import com.sudoku.game.game.GameViewModel
 import com.sudoku.game.ui.SudokuApp
 import com.sudoku.game.ui.SudokuTheme
@@ -17,7 +19,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SudokuTheme {
+            val state by vm.state.collectAsState()
+            SudokuTheme(state.settings.themeMode) {
                 SudokuApp(vm)
             }
         }

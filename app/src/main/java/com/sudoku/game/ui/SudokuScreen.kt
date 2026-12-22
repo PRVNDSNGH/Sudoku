@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.sudoku.game.ui
 
 import androidx.activity.compose.BackHandler
@@ -18,12 +20,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -31,7 +38,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,10 +57,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -61,17 +73,23 @@ import com.sudoku.game.game.GameStatus
 import com.sudoku.game.game.GameUiState
 import com.sudoku.game.game.GameViewModel
 import com.sudoku.game.game.MAX_MISTAKES
+import com.sudoku.game.game.WINS_TO_UNLOCK
+import com.sudoku.game.game.isUnlocked
 import com.sudoku.game.game.isPeer
 
 @Composable
 fun SudokuApp(vm: GameViewModel) {
     val state by vm.state.collectAsState()
-    BackHandler(enabled = state.inGame) { vm.backToMenu() }
+    BackHandler(enabled = state.showSettings) { vm.closeSettings() }
+    BackHandler(enabled = state.showStats && !state.showSettings) { vm.closeStats() }
+    BackHandler(enabled = state.inGame && !state.showSettings && !state.showStats) { vm.backToMenu() }
 
-    Scaffold { padding ->
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             when {
                 state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.showSettings -> SettingsScreen(state.settings, vm)
+                state.showStats -> StatsScreen(state, vm)
                 state.inGame -> GameScreen(state, vm)
                 else -> MenuScreen(state, vm)
             }
@@ -83,41 +101,144 @@ fun SudokuApp(vm: GameViewModel) {
 
 @Composable
 private fun MenuScreen(state: GameUiState, vm: GameViewModel) {
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.background)),
+        ),
+    ) {
+        MenuContent(state, vm)
+        Row(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+            IconButton(onClick = vm::openStats) {
+                Icon(Icons.Filled.BarChart, contentDescription = "Statistics", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = vm::openSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuContent(state: GameUiState, vm: GameViewModel) {
+    val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.widthIn(max = 480.dp).fillMaxSize().padding(24.dp),
+        Modifier.widthIn(max = 480.dp).fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("Sudoku", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(40.dp))
+        Text(
+            "Sudoku",
+            style = MaterialTheme.typography.displayMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = colors.primary,
+        )
+        Text(
+            "Clear the board, unlock the next level",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(28.dp))
 
         if (state.hasGame && state.status == GameStatus.PLAYING) {
-            Button(onClick = vm::continueGame, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                Text("Continue  ·  ${state.difficulty.label}  ·  ${formatTime(state.elapsed)}")
+            Button(
+                onClick = vm::continueGame,
+                modifier = Modifier.fillMaxWidth().height(60.dp),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Continue  ·  ${state.difficulty.label}  ·  ${formatTime(state.elapsed)}",
+                    style = MaterialTheme.typography.titleMedium,
+                )
             }
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(24.dp))
         }
 
         Text(
-            "New game",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "NEW GAME",
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.Start).padding(start = 4.dp, bottom = 8.dp),
         )
-        Spacer(Modifier.height(8.dp))
-        Difficulty.entries.forEach { d ->
-            OutlinedButton(
-                onClick = { vm.newGame(d) },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(52.dp),
-            ) {
-                Text(d.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                state.bestTimes[d]?.let {
-                    Text("Best ${formatTime(it)}", style = MaterialTheme.typography.labelMedium)
-                }
+        Difficulty.entries.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { d -> DifficultyCard(d, state, Modifier.weight(1f)) { vm.newGame(d) } }
             }
+            Spacer(Modifier.height(12.dp))
         }
+
         val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+        Spacer(Modifier.height(8.dp))
         TextButton(onClick = { runCatching { uriHandler.openUri("https://prvndsngh.github.io/Sudoku/privacy.html") } }) {
             Text("Privacy policy", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun DifficultyCard(d: Difficulty, state: GameUiState, modifier: Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val unlocked = isUnlocked(d, state.wins)
+    val accent = difficultyColor(d.ordinal)
+    val prev = Difficulty.entries.getOrNull(d.ordinal - 1)
+    val prevWins = prev?.let { (state.wins[it] ?: 0).coerceAtMost(WINS_TO_UNLOCK) } ?: 0
+
+    Card(
+        onClick = onClick,
+        enabled = unlocked,
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = colors.surface,
+            disabledContainerColor = colors.surface.copy(alpha = 0.55f),
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (unlocked) 4.dp else 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().height(132.dp).padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Little difficulty meter: one bar per level, filled up to this one.
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+                    for (i in 0 until Difficulty.entries.size) {
+                        Box(
+                            Modifier.width(6.dp).height((8 + i * 5).dp).clip(RoundedCornerShape(2.dp))
+                                .background(if (i <= d.ordinal && unlocked) accent else colors.outlineVariant),
+                        )
+                    }
+                }
+                if (!unlocked) {
+                    Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                d.label,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (unlocked) colors.onSurface else colors.onSurfaceVariant,
+            )
+            if (unlocked) {
+                val w = state.wins[d] ?: 0
+                val best = state.bestTimes[d]?.let { "  ·  ${formatTime(it)}" }.orEmpty()
+                Text(
+                    (if (w == 1) "1 win" else "$w wins") + best,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    "Win $WINS_TO_UNLOCK ${prev?.label}  ($prevWins/$WINS_TO_UNLOCK)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { prevWins / WINS_TO_UNLOCK.toFloat() },
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                    color = difficultyColor(d.ordinal - 1),
+                    trackColor = colors.outlineVariant,
+                )
+            }
         }
     }
 }
@@ -127,7 +248,7 @@ private fun MenuScreen(state: GameUiState, vm: GameViewModel) {
 @Composable
 private fun GameScreen(state: GameUiState, vm: GameViewModel) {
     Column(
-        Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 12.dp),
+        Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         TopBar(state, vm)
@@ -143,19 +264,7 @@ private fun GameScreen(state: GameUiState, vm: GameViewModel) {
     }
 
     when (state.status) {
-        GameStatus.WON -> AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Solved!") },
-            text = {
-                val best = state.bestTimes[state.difficulty]
-                Text(
-                    "${state.difficulty.label} puzzle in ${formatTime(state.elapsed)}." +
-                        if (state.newRecord) "\nNew best time!" else best?.let { "\nBest: ${formatTime(it)}" }.orEmpty()
-                )
-            },
-            confirmButton = { TextButton(onClick = { vm.newGame(state.difficulty) }) { Text("New game") } },
-            dismissButton = { TextButton(onClick = vm::backToMenu) { Text("Menu") } },
-        )
+        GameStatus.WON -> WinOverlay(state, vm)
         GameStatus.LOST -> AlertDialog(
             onDismissRequest = {},
             title = { Text("Game over") },
@@ -170,25 +279,36 @@ private fun GameScreen(state: GameUiState, vm: GameViewModel) {
 @Composable
 private fun TopBar(state: GameUiState, vm: GameViewModel) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = vm::backToMenu) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Menu")
         }
-        Column(Modifier.weight(1f)) {
-            Text(state.difficulty.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                "Mistakes ${state.mistakes}/$MAX_MISTAKES",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (state.mistakes > 0) colors.error else colors.onSurfaceVariant,
-            )
-        }
-        Text(formatTime(state.elapsed), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
-        IconButton(onClick = { if (state.paused) vm.resume() else vm.pause() }) {
+        Stat("Difficulty", state.difficulty.label, Modifier.weight(1.2f), difficultyColor(state.difficulty.ordinal))
+        Stat(
+            "Mistakes",
+            if (state.settings.mistakeLimit) "${state.mistakes}/$MAX_MISTAKES" else "${state.mistakes}",
+            Modifier.weight(1f),
+            if (state.mistakes > 0) colors.error else colors.onSurface,
+        )
+        if (state.settings.showTimer) Stat("Time", formatTime(state.elapsed), Modifier.weight(1f), colors.onSurface)
+        IconButton(
+            onClick = { if (state.paused) vm.resume() else vm.pause() },
+            modifier = Modifier.clip(CircleShape).background(colors.surfaceVariant),
+        ) {
             Icon(
                 if (state.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                 contentDescription = if (state.paused) "Resume" else "Pause",
             )
         }
+        Spacer(Modifier.width(4.dp))
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String, modifier: Modifier, valueColor: Color) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = valueColor)
     }
 }
 
@@ -259,13 +379,14 @@ private fun CellView(
 ) {
     val colors = MaterialTheme.colorScheme
     val sel = state.selected
-    val wrong = cell.value != 0 && !cell.given && cell.value != state.solution[index]
+    val st = state.settings
+    val wrong = st.showWrong && cell.value != 0 && !cell.given && cell.value != state.solution[index]
 
     val background = when {
-        index == sel -> colors.primary.copy(alpha = 0.32f)
+        index == sel -> colors.primary.copy(alpha = 0.40f)
         wrong -> colors.error.copy(alpha = 0.14f)
-        selectedValue != 0 && cell.value == selectedValue -> colors.primary.copy(alpha = 0.18f)
-        sel >= 0 && isPeer(sel, index) -> colors.primary.copy(alpha = 0.07f)
+        st.highlightSame && selectedValue != 0 && cell.value == selectedValue -> colors.primary.copy(alpha = 0.24f)
+        st.highlightPeers && sel >= 0 && isPeer(sel, index) -> colors.primary.copy(alpha = 0.10f)
         else -> Color.Transparent
     }
 
@@ -336,7 +457,7 @@ private fun ActionRow(state: GameUiState, vm: GameViewModel) {
         ActionButton(Icons.Filled.Clear, "Erase", onClick = vm::erase)
         ActionButton(
             Icons.Filled.Edit, "Notes", onClick = vm::toggleNotes,
-            active = state.notesMode, badge = if (state.notesMode) "ON" else null,
+            active = state.notesMode, badge = if (state.notesMode) "ON" else "OFF",
         )
         ActionButton(
             Icons.Filled.Lightbulb, "Hint", onClick = vm::hint,
@@ -389,32 +510,90 @@ private fun NumberPad(state: GameUiState, onNumber: (Int) -> Unit) {
             Box(
                 Modifier
                     .weight(1f)
-                    .aspectRatio(0.72f)
-                    .padding(2.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (left > 0) colors.secondaryContainer else Color.Transparent)
+                    .aspectRatio(0.8f)
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable(enabled = left > 0) { onNumber(n) },
                 contentAlignment = Alignment.Center,
             ) {
                 if (left > 0) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            n.toString(),
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (state.notesMode) colors.onSurfaceVariant else colors.onSecondaryContainer,
-                        )
-                        Text(left.toString(), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                    }
+                    Text(
+                        n.toString(),
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Light,
+                        color = if (state.notesMode) colors.onSurfaceVariant else colors.primary,
+                    )
                 }
             }
         }
     }
 }
 
-private fun formatTime(seconds: Long): String {
+internal fun formatTime(seconds: Long): String {
     val h = seconds / 3600
     val m = (seconds % 3600) / 60
     val s = seconds % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+@Composable
+private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
+    val colors = MaterialTheme.colorScheme
+    val best = state.bestTimes[state.difficulty]
+    Box(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF3F51B5), Color(0xFF1A237E))))
+            .clickable(enabled = false) {},
+        contentAlignment = Alignment.Center,
+    ) {
+        Confetti()
+        Column(Modifier.widthIn(max = 420.dp).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                "Level Completed!",
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "${state.difficulty.label}  ·  ${formatTime(state.elapsed)}",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White.copy(alpha = 0.85f),
+            )
+            if (state.newRecord) {
+                Text("New best time!", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFFC107), fontWeight = FontWeight.Bold)
+            } else if (best != null) {
+                Text("Best ${formatTime(best)}", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
+            }
+            state.justUnlocked?.let {
+                Spacer(Modifier.height(16.dp))
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.18f)),
+                ) {
+                    Text(
+                        "${it.label} unlocked!",
+                        Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Win streak ${state.stats.streak}  ·  ${state.stats.won} games won",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.85f),
+            )
+            Spacer(Modifier.height(32.dp))
+            Button(
+                onClick = { vm.newGame(state.difficulty) },
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = RoundedCornerShape(28.dp),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = colors.primary),
+            ) { Text("New Game", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            TextButton(onClick = vm::backToMenu) { Text("Menu", color = Color.White) }
+        }
+    }
 }

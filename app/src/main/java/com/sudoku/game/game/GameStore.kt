@@ -54,6 +54,55 @@ class GameStore(context: Context) {
         prefs.edit().putLong("best_${d.name}", seconds).apply()
     }
 
+    fun wins(): Map<Difficulty, Int> = Difficulty.entries.associateWith { prefs.getInt("wins_${it.name}", 0) }
+
+    fun setWins(d: Difficulty, count: Int) {
+        prefs.edit().putInt("wins_${d.name}", count).apply()
+    }
+
+    fun stats() = Stats(
+        won = prefs.getInt("st_won", 0),
+        lost = prefs.getInt("st_lost", 0),
+        flawless = prefs.getInt("st_flawless", 0),
+        totalSeconds = prefs.getLong("st_seconds", 0),
+        streak = prefs.getInt("st_streak", 0),
+        bestStreak = prefs.getInt("st_best_streak", 0),
+    )
+
+    fun saveStats(s: Stats) {
+        prefs.edit()
+            .putInt("st_won", s.won).putInt("st_lost", s.lost).putInt("st_flawless", s.flawless)
+            .putLong("st_seconds", s.totalSeconds).putInt("st_streak", s.streak).putInt("st_best_streak", s.bestStreak)
+            .apply()
+    }
+
+    fun settings(): Settings {
+        val d = Settings()
+        return Settings(
+            themeMode = runCatching { ThemeMode.valueOf(prefs.getString("set_theme", null)!!) }.getOrDefault(d.themeMode),
+            sound = prefs.getBoolean("set_sound", d.sound),
+            showTimer = prefs.getBoolean("set_timer", d.showTimer),
+            mistakeLimit = prefs.getBoolean("set_limit", d.mistakeLimit),
+            showWrong = prefs.getBoolean("set_wrong", d.showWrong),
+            highlightPeers = prefs.getBoolean("set_peers", d.highlightPeers),
+            highlightSame = prefs.getBoolean("set_same", d.highlightSame),
+            autoRemoveNotes = prefs.getBoolean("set_autonotes", d.autoRemoveNotes),
+        )
+    }
+
+    fun saveSettings(s: Settings) {
+        prefs.edit()
+            .putString("set_theme", s.themeMode.name)
+            .putBoolean("set_sound", s.sound)
+            .putBoolean("set_timer", s.showTimer)
+            .putBoolean("set_limit", s.mistakeLimit)
+            .putBoolean("set_wrong", s.showWrong)
+            .putBoolean("set_peers", s.highlightPeers)
+            .putBoolean("set_same", s.highlightSame)
+            .putBoolean("set_autonotes", s.autoRemoveNotes)
+            .apply()
+    }
+
     private companion object {
         const val KEY_HAS_GAME = "has_game"
         const val KEY_DIFFICULTY = "difficulty"
