@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
@@ -96,13 +97,13 @@ import com.sudoku.game.game.GameUiState
 import com.sudoku.game.game.GameViewModel
 import com.sudoku.game.game.Haptic
 import com.sudoku.game.game.MAX_MISTAKES
+import com.sudoku.game.game.Reward
 import com.sudoku.game.game.WINS_TO_UNLOCK
 import com.sudoku.game.game.completedDailies
-import com.sudoku.game.game.currentDayStreak
 import com.sudoku.game.game.dailyDifficulty
+import com.sudoku.game.game.dailyMissionProgress
 import com.sudoku.game.game.isUnlocked
 import com.sudoku.game.game.isPeer
-import com.sudoku.game.game.streakDays
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -110,6 +111,7 @@ import java.time.format.DateTimeFormatter
 fun SudokuApp(vm: GameViewModel) {
     val state by vm.state.collectAsState()
     BackHandler(enabled = state.inGame) { vm.backToMenu() }
+    BackHandler(enabled = state.showRewards && !state.inGame) { vm.closeRewards() }
     BackHandler(enabled = state.showCalendar && !state.inGame) { vm.closeCalendar() }
     BackHandler(enabled = state.showStats) { vm.closeStats() }
     BackHandler(enabled = state.showSettings) { vm.closeSettings() }
@@ -121,10 +123,11 @@ fun SudokuApp(vm: GameViewModel) {
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             when {
                 state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                state.showSettings -> SettingsScreen(state.settings, vm)
+                state.showSettings -> SettingsScreen(state, vm)
                 state.showStats -> StatsScreen(state, vm)
                 state.inGame -> GameScreen(state, vm)
                 state.showCalendar -> CalendarScreen(state, vm)
+                state.showRewards -> RewardsScreen(state, vm)
                 else -> MenuScreen(state, vm)
             }
         }
@@ -188,6 +191,8 @@ private fun MenuContent(state: GameUiState, vm: GameViewModel, modifier: Modifie
             color = colors.onSurfaceVariant,
         )
         Spacer(Modifier.height(20.dp))
+        LevelCard(state, vm)
+        Spacer(Modifier.height(12.dp))
         DailyCard(state, vm)
         Spacer(Modifier.height(12.dp))
 
@@ -262,11 +267,43 @@ private fun MenuContent(state: GameUiState, vm: GameViewModel, modifier: Modifie
     }
 }
 
+/** Opens the rewards screen, with a summary of level, coins and missions. */
+@Composable
+private fun LevelCard(state: GameUiState, vm: GameViewModel) {
+    val missions = remember(state.history, state.today) { dailyMissionProgress(state.history, state.today) }
+    Card(
+        onClick = vm::openRewards,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = Gold, modifier = Modifier.size(24.dp))
+                Text(
+                    state.progression.rank.label, Modifier.weight(1f).padding(start = 8.dp),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                )
+                CoinCount(state.coins)
+            }
+            Spacer(Modifier.height(8.dp))
+            LevelBar(state)
+            Text(
+                "Missions today: ${missions.count { it.complete }} of ${missions.size}",
+                Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun DailyCard(state: GameUiState, vm: GameViewModel) {
     val colors = MaterialTheme.colorScheme
     val done = remember(state.history, state.today) { state.today in completedDailies(state.history) }
-    val streak = remember(state.history, state.today) { currentDayStreak(streakDays(state.history), state.today) }
+    val streak = state.dayStreak.current
     val started = state.saves[GameMode.DAILY]?.dailyDate == state.today
     Card(
         onClick = if (done) vm::openCalendar else vm::playDaily,
@@ -681,17 +718,26 @@ internal fun formatTime(seconds: Long): String {
 @Composable
 private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
     val best = state.bestTimes[state.difficulty]
-    val streak = remember(state.history, state.today) { currentDayStreak(streakDays(state.history), state.today) }
+    val streak = state.dayStreak.current
     Box(
         Modifier.fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFF3F51B5), Color(0xFF1A237E))))
             .clickable(enabled = false) {},
         contentAlignment = Alignment.Center,
     ) {
-        Confetti()
-        Column(Modifier.widthIn(max = 420.dp).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // A beaten record gets a bigger celebration than an ordinary win.
+        val beaten = state.recordGain > 0
+        Confetti(count = if (beaten) 130 else 60)
+        Column(Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (beaten) {
+                Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(72.dp))
+            }
             Text(
-                if (state.mode == GameMode.DAILY) "Challenge Completed!" else "Level Completed!",
+                when {
+                    beaten -> "New Record!"
+                    state.mode == GameMode.DAILY -> "Challenge Completed!"
+                    else -> "Level Completed!"
+                },
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
@@ -704,7 +750,7 @@ private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
                 color = Color.White.copy(alpha = 0.85f),
             )
             if (state.newRecord) {
-                Text("New best time!", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFFC107), fontWeight = FontWeight.Bold)
+                Text(if (beaten) "${formatTime(state.recordGain)} faster than before" else "First best time!", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFFC107), fontWeight = FontWeight.Bold)
             } else if (best != null && state.mode == GameMode.CLASSIC) {
                 Text("Best ${formatTime(best)}", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
             }
@@ -723,6 +769,7 @@ private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
                     )
                 }
             }
+            state.reward?.takeIf { it.xp > 0 }?.let { RewardSummary(it) }
             Spacer(Modifier.height(16.dp))
             Text(
                 "Day streak $streak  ·  ${state.stats.won} games won",
@@ -738,5 +785,23 @@ private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
             ) { Text(if (state.mode == GameMode.DAILY) "See calendar" else "New Game", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             TextButton(onClick = vm::backToMenu) { Text("Menu", color = Color.White) }
         }
+    }
+}
+
+@Composable
+private fun RewardSummary(reward: Reward) {
+    val gold = Color(0xFFFFC107)
+    Spacer(Modifier.height(16.dp))
+    Text(
+        "+${reward.xp} XP  ·  +${reward.coins} coins",
+        style = MaterialTheme.typography.titleLarge, color = gold, fontWeight = FontWeight.Bold,
+    )
+    val news = listOfNotNull(
+        reward.levelUp?.let { "You reached level $it" },
+        reward.rankUp?.let { "New rank: ${it.label}" },
+        "Monthly trophy won".takeIf { reward.monthlyTrophy },
+    ) + reward.badges.map { "Badge earned: ${it.label}" }
+    news.forEach {
+        Text(it, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleMedium, color = Color.White, textAlign = TextAlign.Center)
     }
 }

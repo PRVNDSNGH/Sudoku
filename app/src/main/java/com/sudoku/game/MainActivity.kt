@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val state by vm.state.collectAsState()
-            SudokuTheme(state.settings.themeMode) {
+            SudokuTheme(state.settings) {
                 SudokuApp(vm)
             }
         }

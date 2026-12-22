@@ -10,9 +10,8 @@ import com.sudoku.game.game.GameStatus
 import com.sudoku.game.game.GameUiState
 import com.sudoku.game.game.GameViewModel
 import com.sudoku.game.game.LogicalSolver
+import com.sudoku.game.game.Palette
 import com.sudoku.game.game.completedDailies
-import com.sudoku.game.game.currentDayStreak
-import com.sudoku.game.game.streakDays
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -168,7 +167,7 @@ class GameViewModelTest {
         assertEquals(0, s.stats.won)
         assertTrue(s.bestTimes.isEmpty())
         assertEquals(0, s.wins[Difficulty.EASY])
-        assertEquals("a Zen puzzle still counts as a day played", 1, currentDayStreak(streakDays(s.history), today))
+        assertEquals("a Zen puzzle still counts as a day played", 1, s.dayStreak.current)
     }
 
     @Test
@@ -255,5 +254,56 @@ class GameViewModelTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(s.inGame || s.loading)
         assertTrue(s.saves.isEmpty())
+    }
+
+    @Test
+    fun aWinPaysOnceAndSurvivesRestart() {
+        play(GameMode.CLASSIC)
+        solve()
+        val earned = s.progression
+        assertTrue(s.reward!!.xp >= 88)
+        assertEquals(earned.xp, s.reward!!.xp)
+        assertEquals("first win badge", 1, s.reward!!.badges.size)
+        assertEquals(earned, newApp().state.value.progression)
+        vm.backToMenu()
+        assertEquals(earned, s.progression)
+    }
+
+    @Test
+    fun aRecordNeedsAnEarlierTimeToBeat() {
+        play(GameMode.CLASSIC)
+        seconds(20)
+        solve()
+        assertTrue(s.newRecord)
+        assertEquals(0L, s.recordGain)
+        play(GameMode.CLASSIC)
+        seconds(5)
+        solve()
+        assertEquals(15L, s.recordGain)
+        play(GameMode.CLASSIC)
+        seconds(9)
+        solve()
+        assertFalse(s.newRecord)
+        assertEquals(0L, s.recordGain)
+    }
+
+    @Test
+    fun themesAreBoughtOnceWithCoins() {
+        vm.choosePalette(Palette.OCEAN)
+        assertEquals("too expensive", Palette.CLASSIC, s.settings.palette)
+        vm.choosePalette(Palette.PAPER)
+        assertEquals("free", Palette.PAPER, s.settings.palette)
+        while (s.coins < Palette.OCEAN.cost) {
+            play(GameMode.CLASSIC, Difficulty.EASY)
+            solve()
+        }
+        val before = s.coins
+        vm.choosePalette(Palette.OCEAN)
+        vm.choosePalette(Palette.CLASSIC)
+        vm.choosePalette(Palette.OCEAN)
+        assertEquals(before - Palette.OCEAN.cost, s.coins)
+        val again = newApp().state.value
+        assertEquals(s.coins, again.coins)
+        assertEquals(Palette.OCEAN, again.settings.palette)
     }
 }

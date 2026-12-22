@@ -35,8 +35,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         GameUiState(
             bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings(), stats = store.stats(),
             history = db.all(), saves = store.saves(), today = clock(), dailySince = store.dailySince(clock()),
-        ),
+            ownedPalettes = store.ownedPalettes(),
+        ).withProgress(),
     )
+
+    /** Works out rewards and streaks again after the history or the date changed. */
+    private fun GameUiState.withProgress() =
+        copy(progression = progression(history, stats, wins), dayStreak = dayStreak(history, today))
     val state: StateFlow<GameUiState> = _state.asStateFlow()
 
     private val undoStack = ArrayDeque<Move>()
@@ -145,7 +150,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshToday() {
         val today = clock()
-        if (today != _state.value.today) _state.update { it.copy(today = today) }
+        if (today != _state.value.today) _state.update { it.copy(today = today, dayStreak = dayStreak(it.history, today)) }
     }
 
     fun openCalendar() = _state.update { it.copy(showCalendar = true) }
@@ -161,6 +166,21 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         val updated = change(_state.value.settings)
         store.saveSettings(updated)
         _state.update { it.copy(settings = updated) }
+    }
+
+    fun openRewards() = _state.update { it.copy(showRewards = true) }
+    fun closeRewards() = _state.update { it.copy(showRewards = false) }
+
+    /** Uses a theme, buying it first when the player can afford it. */
+    fun choosePalette(p: Palette) {
+        val s = _state.value
+        if (!s.owns(p)) {
+            if (s.coins < p.cost) return
+            val owned = s.ownedPalettes + p
+            store.setOwnedPalettes(owned)
+            _state.update { it.copy(ownedPalettes = owned) }
+        }
+        updateSettings { it.copy(palette = p) }
     }
 
     // ---- Sound and vibration ----
@@ -378,11 +398,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         var bestTimes = s.bestTimes
         var wins = s.wins
         var newRecord = false
+        var recordGain = 0L
         var justUnlocked: Difficulty? = null
         if (won && s.mode == GameMode.CLASSIC) {
             val best = bestTimes[s.difficulty]
             if (best == null || s.elapsed < best) {
                 newRecord = true
+                recordGain = if (best == null) 0 else best - s.elapsed
                 store.setBest(s.difficulty, s.elapsed)
                 bestTimes = bestTimes + (s.difficulty to s.elapsed)
             }
@@ -403,12 +425,22 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 wins = wins,
                 bestTimes = bestTimes,
                 newRecord = newRecord,
+                recordGain = recordGain,
                 justUnlocked = justUnlocked,
                 history = it.history + result,
                 saves = it.saves - it.mode,
-            )
+            ).withProgress().let { after -> after.copy(reward = rewardBetween(it.progression, after.progression)) }
         }
     }
+
+    private fun rewardBetween(before: Progression, after: Progression) = Reward(
+        xp = after.xp - before.xp,
+        coins = after.coinsEarned - before.coinsEarned,
+        levelUp = after.level.takeIf { it > before.level },
+        rankUp = after.rank.takeIf { it > before.rank },
+        badges = (after.badges - before.badges).sorted(),
+        monthlyTrophy = after.trophies.size > before.trophies.size,
+    )
 
     private fun clearPeerNotes(cells: MutableList<Cell>, index: Int, n: Int) {
         val bit = 1 shl n

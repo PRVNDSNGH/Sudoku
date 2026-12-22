@@ -55,26 +55,34 @@ fun dailyStatus(date: Long, today: Long, since: Long, completed: Set<Long>): Dai
 /** Days that count towards the streak: any day with at least one finished puzzle, in any mode. */
 fun streakDays(history: List<Completion>): Set<Long> = history.filter { it.won }.mapTo(HashSet()) { it.day }
 
-/** Days in a row up to today. Today only adds to the streak; it is not broken until the day is over. */
-fun currentDayStreak(days: Set<Long>, today: Long): Int {
-    var day = if (today in days) today else today - 1
-    var count = 0
-    while (day in days) {
-        count++
-        day--
-    }
-    return count
-}
+const val DAYS_PER_FREEZE = 7
+const val MAX_FREEZES = 2
 
-fun bestDayStreak(days: Set<Long>): Int {
+/** [freezes] is how many missed days the player can still afford. */
+data class DayStreak(val current: Int, val best: Int, val freezes: Int)
+
+/**
+ * Walks through the days up to [today]. Every [DAYS_PER_FREEZE] days of a streak earn a freeze, and a
+ * missed day uses one up instead of ending the streak. Today is not missed until it is over.
+ */
+fun dayStreak(history: List<Completion>, today: Long): DayStreak {
+    var run = 0
     var best = 0
-    for (first in days) {
-        if (first - 1 in days) continue
-        var end = first
-        while (end in days) end++
-        best = maxOf(best, (end - first).toInt())
+    var freezes = 0
+    var previous = NO_DATE
+    fun miss(days: Long) {
+        if (run == 0 || days <= 0) return
+        if (days <= freezes) freezes -= days.toInt() else { run = 0; freezes = 0 }
     }
-    return best
+    for (day in streakDays(history).filter { it <= today }.sorted()) {
+        if (previous != NO_DATE) miss(day - previous - 1)
+        run++
+        best = maxOf(best, run)
+        if (run % DAYS_PER_FREEZE == 0) freezes = minOf(MAX_FREEZES, freezes + 1)
+        previous = day
+    }
+    if (previous != NO_DATE && today != Long.MAX_VALUE) miss(today - previous - 1)
+    return DayStreak(run, best, freezes)
 }
 
 // ---- Statistics ----

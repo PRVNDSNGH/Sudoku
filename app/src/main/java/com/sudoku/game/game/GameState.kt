@@ -35,6 +35,7 @@ enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Day"), DARK("
 
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val palette: Palette = Palette.CLASSIC,
     val sound: Boolean = true,
     val haptics: Boolean = true,
     val showTimer: Boolean = true,
@@ -61,6 +62,16 @@ enum class GameStatus { PLAYING, WON, LOST }
 /** What the menu shows about an unfinished game. */
 data class SaveInfo(val difficulty: Difficulty, val elapsed: Long, val dailyDate: Long)
 
+/** What the game that just ended earned, for the win screen. */
+data class Reward(
+    val xp: Int,
+    val coins: Int,
+    val levelUp: Int?,
+    val rankUp: Rank?,
+    val badges: List<Badge>,
+    val monthlyTrophy: Boolean,
+)
+
 data class GameUiState(
     val inGame: Boolean = false,
     val loading: Boolean = false,
@@ -79,6 +90,9 @@ data class GameUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val newRecord: Boolean = false,
+    /** Seconds cut from the previous best time, when there was one. */
+    val recordGain: Long = 0,
+    val reward: Reward? = null,
     val bestTimes: Map<Difficulty, Long> = emptyMap(),
     val wins: Map<Difficulty, Int> = emptyMap(),
     val justUnlocked: Difficulty? = null,
@@ -86,17 +100,26 @@ data class GameUiState(
     val showSettings: Boolean = false,
     val showStats: Boolean = false,
     val showCalendar: Boolean = false,
+    val showRewards: Boolean = false,
     val stats: Stats = Stats(),
     val history: List<Completion> = emptyList(),
+    val progression: Progression = Progression(),
+    val dayStreak: DayStreak = DayStreak(0, 0, 0),
+    val ownedPalettes: Set<Palette> = emptySet(),
     val saves: Map<GameMode, SaveInfo> = emptyMap(),
     val today: Long = 0,
     val dailySince: Long = 0,
 ) {
     val mistakesLimited: Boolean get() = settings.mistakeLimit && mode != GameMode.ZEN
 
+    /** Coins earned minus the price of every theme bought. */
+    val coins: Int get() = progression.coinsEarned - ownedPalettes.sumOf { it.cost }
+
+    fun owns(p: Palette) = p.cost == 0 || p in ownedPalettes
+
     /** A game with this player's progress and settings but nothing on the board. */
     fun blank() = GameUiState(
         bestTimes = bestTimes, wins = wins, settings = settings, stats = stats,
-        history = history, saves = saves, today = today, dailySince = dailySince,
+        history = history, progression = progression, dayStreak = dayStreak, ownedPalettes = ownedPalettes, saves = saves, today = today, dailySince = dailySince,
     )
 }

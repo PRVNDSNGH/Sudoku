@@ -108,10 +108,20 @@ class GameStore(context: Context) {
             .apply()
     }
 
+    fun ownedPalettes(): Set<Palette> {
+        val names = prefs.getStringSet("owned_palettes", emptySet())!!
+        return Palette.entries.filterTo(HashSet()) { it.name in names }
+    }
+
+    fun setOwnedPalettes(owned: Set<Palette>) {
+        prefs.edit().putStringSet("owned_palettes", owned.mapTo(HashSet()) { it.name }).apply()
+    }
+
     fun settings(): Settings {
         val d = Settings()
         return Settings(
             themeMode = runCatching { ThemeMode.valueOf(prefs.getString("set_theme", null)!!) }.getOrDefault(d.themeMode),
+            palette = runCatching { Palette.valueOf(prefs.getString("set_palette", null)!!) }.getOrDefault(d.palette),
             sound = prefs.getBoolean("set_sound", d.sound),
             haptics = prefs.getBoolean("set_haptics", d.haptics),
             showTimer = prefs.getBoolean("set_timer", d.showTimer),
@@ -126,6 +136,7 @@ class GameStore(context: Context) {
     fun saveSettings(s: Settings) {
         prefs.edit()
             .putString("set_theme", s.themeMode.name)
+            .putString("set_palette", s.palette.name)
             .putBoolean("set_sound", s.sound)
             .putBoolean("set_haptics", s.haptics)
             .putBoolean("set_timer", s.showTimer)

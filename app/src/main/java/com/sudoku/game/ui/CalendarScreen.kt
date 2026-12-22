@@ -51,12 +51,9 @@ import androidx.compose.ui.unit.dp
 import com.sudoku.game.game.DailyStatus
 import com.sudoku.game.game.GameUiState
 import com.sudoku.game.game.GameViewModel
-import com.sudoku.game.game.bestDayStreak
 import com.sudoku.game.game.completedDailies
-import com.sudoku.game.game.currentDayStreak
 import com.sudoku.game.game.dailyDifficulty
 import com.sudoku.game.game.dailyStatus
-import com.sudoku.game.game.streakDays
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -71,7 +68,6 @@ private val DoneColor = Color(0xFF2E7D32)
 fun CalendarScreen(state: GameUiState, vm: GameViewModel) {
     val colors = MaterialTheme.colorScheme
     val completed = remember(state.history) { completedDailies(state.history) }
-    val days = remember(state.history) { streakDays(state.history) }
     val thisMonth = YearMonth.from(LocalDate.ofEpochDay(state.today))
     val firstMonth = YearMonth.from(LocalDate.ofEpochDay(state.dailySince))
     val monthsAvailable = ChronoUnit.MONTHS.between(firstMonth, thisMonth).toInt().coerceAtLeast(0)
@@ -87,8 +83,8 @@ fun CalendarScreen(state: GameUiState, vm: GameViewModel) {
         }
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StreakCard("Day streak", currentDayStreak(days, state.today), Modifier.weight(1f))
-                StreakCard("Best streak", bestDayStreak(days), Modifier.weight(1f))
+                StreakCard("Day streak", state.dayStreak.current, Modifier.weight(1f))
+                StreakCard("Best streak", state.dayStreak.best, Modifier.weight(1f))
             }
             Card(
                 Modifier.fillMaxWidth(),
@@ -132,7 +128,8 @@ fun CalendarScreen(state: GameUiState, vm: GameViewModel) {
                 ) { Text("Play today's challenge  ·  ${dailyDifficulty(state.today).label}") }
             }
             Text(
-                "Finish any puzzle to keep your day streak going.",
+                "Finish any puzzle to keep your day streak going. Every 7 days earn a streak freeze, which covers one missed day. " +
+                    if (state.dayStreak.freezes == 1) "You have 1 freeze." else "You have ${state.dayStreak.freezes} freezes.",
                 Modifier.fillMaxWidth().padding(bottom = 16.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,

@@ -2,19 +2,29 @@
 
 package com.sudoku.game.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -25,26 +35,45 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sudoku.game.game.GameUiState
 import com.sudoku.game.game.GameViewModel
-import com.sudoku.game.game.Settings
+import com.sudoku.game.game.Palette
 import com.sudoku.game.game.ThemeMode
 
 @Composable
-fun SettingsScreen(settings: Settings, vm: GameViewModel) {
+fun SettingsScreen(state: GameUiState, vm: GameViewModel) {
+    val settings = state.settings
+    var buying by remember { mutableStateOf<Palette?>(null) }
     Column(Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = vm::closeSettings) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
-            Text("Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            CoinCount(state.coins)
         }
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Section("Appearance") {
+                Text("Colours", style = MaterialTheme.typography.bodyLarge)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
+                    Palette.entries.forEach { p ->
+                        PaletteSwatch(p, isDark(settings.copy(palette = p)), settings.palette == p, state.owns(p)) {
+                            if (state.owns(p)) vm.choosePalette(p) else buying = p
+                        }
+                    }
+                }
                 Text("Theme", style = MaterialTheme.typography.bodyLarge)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     ThemeMode.entries.forEachIndexed { i, mode ->
@@ -54,6 +83,14 @@ fun SettingsScreen(settings: Settings, vm: GameViewModel) {
                             shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size),
                         ) { Text(mode.label) }
                     }
+                }
+                if (settings.palette == Palette.AMOLED || settings.palette == Palette.PAPER) {
+                    Text(
+                        "${settings.palette.label} looks the same day and night.",
+                        Modifier.padding(top = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 SwitchRow("Show timer", settings.showTimer) { v -> vm.updateSettings { it.copy(showTimer = v) } }
             }
@@ -68,6 +105,47 @@ fun SettingsScreen(settings: Settings, vm: GameViewModel) {
                 SwitchRow("Highlight matching numbers", settings.highlightSame) { v -> vm.updateSettings { it.copy(highlightSame = v) } }
                 SwitchRow("Auto-remove pencil notes", settings.autoRemoveNotes) { v -> vm.updateSettings { it.copy(autoRemoveNotes = v) } }
             }
+        }
+    }
+
+    buying?.let { p ->
+        val short = p.cost - state.coins
+        AlertDialog(
+            onDismissRequest = { buying = null },
+            title = { Text("Unlock ${p.label}?") },
+            text = {
+                Text(
+                    if (short > 0) "It costs ${p.cost} coins. You need $short more. Finish puzzles and missions to earn them."
+                    else "It costs ${p.cost} of your ${state.coins} coins.",
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = short <= 0, onClick = { buying = null; vm.choosePalette(p) }) { Text("Unlock") }
+            },
+            dismissButton = { TextButton(onClick = { buying = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun PaletteSwatch(p: Palette, dark: Boolean, selected: Boolean, owned: Boolean, onClick: () -> Unit) {
+    val scheme = paletteColors(p, dark)
+    val outline = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    Column(
+        Modifier.width(68.dp).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(52.dp).clip(CircleShape).background(scheme.background).border(if (selected) 3.dp else 1.dp, outline, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(24.dp).clip(CircleShape).background(scheme.primary), contentAlignment = Alignment.Center) {
+                if (!owned) Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = scheme.onPrimary, modifier = Modifier.size(14.dp))
+            }
+        }
+        Text(p.label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        if (!owned) {
+            Text("${p.cost} coins", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

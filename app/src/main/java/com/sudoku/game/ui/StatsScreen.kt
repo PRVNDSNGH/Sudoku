@@ -20,7 +20,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -30,10 +29,7 @@ import com.sudoku.game.game.GameMode
 import com.sudoku.game.game.GameUiState
 import com.sudoku.game.game.GameViewModel
 import com.sudoku.game.game.accuracy
-import com.sudoku.game.game.bestDayStreak
 import com.sudoku.game.game.completedDailies
-import com.sudoku.game.game.currentDayStreak
-import com.sudoku.game.game.streakDays
 
 @Composable
 fun StatsScreen(state: GameUiState, vm: GameViewModel) {
@@ -41,7 +37,6 @@ fun StatsScreen(state: GameUiState, vm: GameViewModel) {
     val played = st.won + st.lost
     val winRate = if (played == 0) "–" else "${st.won * 100 / played}%"
     val history = state.history
-    val days = remember(history) { streakDays(history) }
     Column(Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = vm::closeStats) {
@@ -59,8 +54,8 @@ fun StatsScreen(state: GameUiState, vm: GameViewModel) {
             StatCard("Wins with no mistakes", st.flawless.toString())
             StatCard("Average time", if (st.won == 0) "–" else formatTime(st.averageSeconds))
             SectionTitle("STREAKS")
-            StatCard("Current day streak", dayCount(currentDayStreak(days, state.today)))
-            StatCard("Best day streak", dayCount(bestDayStreak(days)))
+            StatCard("Current day streak", dayCount(state.dayStreak.current))
+            StatCard("Best day streak", dayCount(state.dayStreak.best))
             StatCard("Current win streak", st.streak.toString())
             StatCard("Best win streak", st.bestStreak.toString())
             SectionTitle("BY DIFFICULTY")
@@ -82,6 +77,9 @@ fun StatsScreen(state: GameUiState, vm: GameViewModel) {
             }
             SectionTitle("OTHER MODES")
             StatCard("Daily challenges completed", completedDailies(history).size.toString())
+            history.filter { it.mode == GameMode.DAILY && it.won }.groupBy { it.difficulty }.toSortedMap().forEach { (d, games) ->
+                StatCard("Best ${d.label} daily", formatTime(games.minOf { it.seconds }), accent = difficultyColor(d.ordinal))
+            }
             StatCard("Zen puzzles finished", history.count { it.mode == GameMode.ZEN }.toString())
             Text(
                 "Accuracy, hints, day streaks, losses and averages by difficulty count from version 1.2.",

@@ -2,13 +2,13 @@ package com.sudoku.game
 
 import com.sudoku.game.game.Cell
 import com.sudoku.game.game.DailyStatus
+import com.sudoku.game.game.DayStreak
 import com.sudoku.game.game.Difficulty
 import com.sudoku.game.game.Move
-import com.sudoku.game.game.bestDayStreak
-import com.sudoku.game.game.currentDayStreak
 import com.sudoku.game.game.dailyDifficulty
 import com.sudoku.game.game.dailyPuzzle
 import com.sudoku.game.game.dailyStatus
+import com.sudoku.game.game.dayStreak
 import com.sudoku.game.game.isUnlocked
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -20,26 +20,37 @@ class ProgressTest {
 
     private fun day(text: String) = LocalDate.parse(text).toEpochDay()
 
+    private fun games(vararg days: Long) = days.map { game(day = it) }
+
     @Test
     fun streakCountsBackFromTodayOrYesterday() {
-        val days = setOf(10L, 11L, 12L)
-        assertEquals(3, currentDayStreak(days, 12))
-        assertEquals("today is not over yet", 3, currentDayStreak(days, 13))
-        assertEquals(0, currentDayStreak(days, 14))
-        assertEquals(0, currentDayStreak(emptySet(), 14))
+        val g = games(10, 11, 12)
+        assertEquals(3, dayStreak(g, 12).current)
+        assertEquals("today is not over yet", 3, dayStreak(g, 13).current)
+        assertEquals(0, dayStreak(g, 14).current)
+        assertEquals(DayStreak(0, 0, 0), dayStreak(emptyList(), 14))
     }
 
     @Test
     fun streakCrossesLeapDayAndNewYear() {
-        val leap = setOf(day("2028-02-28"), day("2028-02-29"), day("2028-03-01"))
-        assertEquals(3, currentDayStreak(leap, day("2028-03-01")))
-        assertEquals(2, currentDayStreak(setOf(day("2026-12-31"), day("2027-01-01")), day("2027-01-01")))
+        assertEquals(3, dayStreak(games(day("2028-02-28"), day("2028-02-29"), day("2028-03-01")), day("2028-03-01")).current)
+        assertEquals(2, dayStreak(games(day("2026-12-31"), day("2027-01-01")), day("2027-01-01")).current)
     }
 
     @Test
     fun bestStreakIsTheLongestRun() {
-        assertEquals(0, bestDayStreak(emptySet()))
-        assertEquals(3, bestDayStreak(setOf(1L, 2L, 5L, 6L, 7L, 9L)))
+        assertEquals(3, dayStreak(games(1, 2, 5, 6, 7, 9), 9).best)
+    }
+
+    @Test
+    fun aFreezeCoversOneMissedDayOnce() {
+        val week = LongArray(7) { it + 1L }
+        assertEquals(DayStreak(7, 7, 1), dayStreak(games(*week), 7))
+        assertEquals("day 8 missed", DayStreak(7, 7, 0), dayStreak(games(*week), 9))
+        assertEquals("day 9 missed too", 0, dayStreak(games(*week), 10).current)
+        assertEquals("played on after the freeze", DayStreak(8, 8, 0), dayStreak(games(*week, 9), 9))
+        assertEquals("a second gap has no freeze left", 1, dayStreak(games(*week, 9, 11), 11).current)
+        assertEquals("never more than two", 2, dayStreak(games(*LongArray(28) { it + 1L }), 28).freezes)
     }
 
     @Test
