@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -194,7 +195,7 @@ private fun MenuContent(state: GameUiState, vm: GameViewModel, modifier: Modifie
             val save = state.saves[m] ?: continue
             Button(
                 onClick = { vm.continueGame(m) },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 shape = RoundedCornerShape(18.dp),
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
@@ -304,8 +305,8 @@ private fun DailyCard(state: GameUiState, vm: GameViewModel) {
     }
 }
 
-private fun shortDate(epochDay: Long): String =
-    LocalDate.ofEpochDay(epochDay).format(DateTimeFormatter.ofPattern("d MMMM"))
+private fun shortDate(epochDay: Long, pattern: String = "d MMMM"): String =
+    LocalDate.ofEpochDay(epochDay).format(DateTimeFormatter.ofPattern(pattern))
 
 @Composable
 private fun DifficultyCard(d: Difficulty, state: GameUiState, modifier: Modifier, onClick: () -> Unit) {
@@ -417,7 +418,7 @@ private fun TopBar(state: GameUiState, vm: GameViewModel) {
         Stat(
             when (state.mode) {
                 GameMode.CLASSIC -> "Difficulty"
-                GameMode.DAILY -> shortDate(state.dailyDate)
+                GameMode.DAILY -> shortDate(state.dailyDate, "d MMM")
                 GameMode.ZEN -> "Zen"
             },
             state.difficulty.label, Modifier.weight(1.2f), difficultyColor(state.difficulty.ordinal),
@@ -627,7 +628,6 @@ private fun RowScope.ActionButton(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .weight(1f)
-            .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 6.dp),
     ) {
@@ -732,7 +732,7 @@ private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
             Spacer(Modifier.height(32.dp))
             Button(
                 onClick = { if (state.mode == GameMode.DAILY) vm.finishDaily() else vm.playAgain() },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 shape = RoundedCornerShape(28.dp),
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF3F51B5)),
             ) { Text(if (state.mode == GameMode.DAILY) "See calendar" else "New Game", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }

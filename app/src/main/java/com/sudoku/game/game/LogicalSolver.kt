@@ -27,6 +27,21 @@ object LogicalSolver {
     private val COLS = List(9) { c -> IntArray(9) { it * 9 + c } }
     private val BOXES = List(9) { b -> IntArray(9) { (b / 3 * 3 + it / 3) * 9 + b % 3 * 3 + it % 3 } }
     private val UNITS = ROWS + COLS + BOXES
+
+    /** Box, row and column of each cell, in that order. */
+    private val UNITS_OF = List(81) { i -> listOf(BOXES[i / 27 * 3 + i % 9 / 3], ROWS[i / 9], COLS[i % 9]) }
+    private val LINES = ROWS + COLS
+
+    /** Every box and line that cross, as (cells in both, rest of the box, rest of the line). */
+    private val CROSSINGS = BOXES.flatMap { box ->
+        LINES.filter { line -> box.any { it in line } }.map { line ->
+            Triple(
+                box.filter { it in line }.toIntArray(),
+                box.filter { it !in line }.toIntArray(),
+                line.filter { it !in box }.toIntArray(),
+            )
+        }
+    }
     private val PEERS = Array(81) { i -> (0 until 81).filter { it != i && isPeer(i, it) }.toIntArray() }
 
     /** Bitmasks (bits 0..8) of positions within a unit, grouped by how many positions they hold. */
@@ -44,6 +59,19 @@ object LogicalSolver {
             if (level > hardest) hardest = level
         }
         return hardest
+    }
+
+    /**
+     * True when the empty cell [index] can be filled straight away with [digit] by a technique up
+     * to [maxLevel]. Emptying such a cell leaves a puzzle exactly as solvable as it was.
+     */
+    fun isImmediate(values: IntArray, index: Int, digit: Int, maxLevel: Int): Boolean {
+        if (maxLevel >= SINGLES && Integer.bitCount(candidates(values, index)) == 1) return true
+        val bit = 1 shl digit
+        return UNITS_OF[index].withIndex().any { (kind, unit) ->
+            (kind == 0 || maxLevel >= SINGLES) &&
+                unit.none { it != index && values[it] == 0 && candidates(values, it) and bit != 0 }
+        }
     }
 
     /** Digits (bits 1..9) that fit in the empty cell [index] given the values on the board. */
@@ -121,21 +149,20 @@ object LogicalSolver {
         /** When a digit's places in one unit all lie in a second unit, clear it from the rest of the second. */
         private fun lockedCandidates(): Boolean {
             var found = false
-            for (box in BOXES) for (line in ROWS + COLS) {
-                if (box.none { it in line }) continue
-                for (d in 1..9) {
-                    val bit = 1 shl d
-                    val inBox = box.filter { cand[it] and bit != 0 }
-                    val inLine = line.filter { cand[it] and bit != 0 }
-                    if (inBox.isEmpty() || inLine.isEmpty()) continue
-                    if (inBox.all { it in line }) {
-                        for (i in inLine) if (i !in box) found = remove(i, bit) || found
-                    } else if (inLine.all { it in box }) {
-                        for (i in inBox) if (i !in line) found = remove(i, bit) || found
-                    }
-                }
+            for ((shared, box, line) in CROSSINGS) {
+                val both = union(shared)
+                val onlyLine = both and union(box).inv()
+                val onlyBox = both and union(line).inv()
+                if (onlyLine != 0) for (i in line) found = remove(i, onlyLine) || found
+                if (onlyBox != 0) for (i in box) found = remove(i, onlyBox) || found
             }
             return found
+        }
+
+        private fun union(cells: IntArray): Int {
+            var mask = 0
+            for (i in cells) mask = mask or cand[i]
+            return mask
         }
 
         /** k cells of a unit that share only k digits: no other cell of the unit can hold them. */

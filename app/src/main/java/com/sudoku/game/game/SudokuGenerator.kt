@@ -48,7 +48,10 @@ object SudokuGenerator {
         for (idx in (0 until 81).shuffled(random)) {
             if (clues <= difficulty.clues) break
             puzzle[idx] = 0
-            if (LogicalSolver.grade(puzzle, difficulty.level) != null) clues-- else puzzle[idx] = solution[idx]
+            // The quick check answers most removals and saves a full solve.
+            val solvable = LogicalSolver.isImmediate(puzzle, idx, solution[idx], difficulty.level) ||
+                LogicalSolver.grade(puzzle, difficulty.level) != null
+            if (solvable) clues-- else puzzle[idx] = solution[idx]
         }
         return puzzle
     }
