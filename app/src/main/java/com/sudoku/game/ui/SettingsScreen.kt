@@ -106,6 +106,7 @@ fun SettingsScreen(state: GameUiState, vm: GameViewModel) {
                 }
                 SwitchRow("Show timer", settings.showTimer) { v -> vm.updateSettings { it.copy(showTimer = v) } }
             }
+            LocalPlayGames.current?.let { games -> Section("Google Play Games") { PlayGamesSettings(state, games) } }
             Section("Sound and vibration") {
                 SwitchRow("Sound effects", settings.sound) { v -> vm.updateSettings { it.copy(sound = v) } }
                 SwitchRow("Vibration", settings.haptics) { v -> vm.updateSettings { it.copy(haptics = v) } }

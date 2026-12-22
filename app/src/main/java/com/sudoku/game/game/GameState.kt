@@ -71,6 +71,8 @@ data class Settings(
     val highlightPeers: Boolean = true,
     val highlightSame: Boolean = true,
     val autoRemoveNotes: Boolean = true,
+    /** Whether to sync with Google Play Games. */
+    val playGames: Boolean = false,
 )
 
 data class Stats(
@@ -151,6 +153,7 @@ data class GameUiState(
     val showAcademy: Boolean = false,
     val lesson: Technique? = null,
     val lessonsDone: Set<Technique> = emptySet(),
+    val sync: SyncStatus = SyncStatus.OFF,
     /** The finished game being reviewed. */
     val review: Review? = null,
     /** The Survival run to carry on with, when it is between two rounds. */
@@ -169,8 +172,8 @@ data class GameUiState(
     /** Seconds left in Time Attack, or null in modes without a limit. */
     val timeLeft: Long? get() = if (mode == GameMode.TIME_ATTACK) (difficulty.timeLimit - elapsed).coerceAtLeast(0) else null
 
-    /** Coins earned minus the price of every theme bought. */
-    val coins: Int get() = progression.coinsEarned - ownedPalettes.sumOf { it.cost }
+    /** Coins earned minus the price of every theme bought. Two devices can spend the same coins before they sync, hence the floor. */
+    val coins: Int get() = (progression.coinsEarned - ownedPalettes.sumOf { it.cost }).coerceAtLeast(0)
 
     fun owns(p: Palette) = p.cost == 0 || p in ownedPalettes
 
@@ -178,6 +181,6 @@ data class GameUiState(
     fun blank() = GameUiState(
         bestTimes = bestTimes, wins = wins, settings = settings, stats = stats,
         history = history, progression = progression, dayStreak = dayStreak, ownedPalettes = ownedPalettes, saves = saves,
-        survivalRun = survivalRun, today = today, dailySince = dailySince, lessonsDone = lessonsDone,
+        survivalRun = survivalRun, today = today, dailySince = dailySince, lessonsDone = lessonsDone, sync = sync,
     )
 }

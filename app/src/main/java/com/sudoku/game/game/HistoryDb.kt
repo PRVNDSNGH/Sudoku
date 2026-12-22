@@ -43,7 +43,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "history.db", null
         db.execSQL("ALTER TABLE completions ADD COLUMN seed INTEGER NOT NULL DEFAULT $NO_SEED")
         db.execSQL("ALTER TABLE completions ADD COLUMN uid TEXT")
         db.execSQL("ALTER TABLE completions ADD COLUMN log TEXT")
-        db.execSQL("UPDATE completions SET uid = lower(hex(randomblob(8)))")
+        db.execSQL("ALTER TABLE completions ADD COLUMN at INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("UPDATE completions SET uid = lower(hex(randomblob(8))), at = day * 86400000 + id")
         db.execSQL("CREATE UNIQUE INDEX completions_uid ON completions(uid)")
     }
 
@@ -64,13 +65,14 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "history.db", null
             put("kind", c.kind.name)
             put("seed", c.seed)
             put("uid", uid)
+            put("at", c.at)
             put("log", log?.encode())
         }
         return c.copy(uid = uid, id = writableDatabase.insertOrThrow("completions", null, row))
     }
 
     fun all(): List<Completion> = readableDatabase.rawQuery(
-        "SELECT day, mode, difficulty, won, seconds, mistakes, hints, correct, daily_date, stage, id, kind, seed, uid FROM completions ORDER BY id",
+        "SELECT day, mode, difficulty, won, seconds, mistakes, hints, correct, daily_date, stage, id, kind, seed, uid, at FROM completions ORDER BY at, uid",
         null,
     ).use { q ->
         buildList {
@@ -91,9 +93,23 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "history.db", null
                         kind = q.getString(11)?.let(GameMode::valueOf) ?: GameMode.valueOf(q.getString(1)).board,
                         seed = q.getLong(12),
                         uid = q.getString(13),
+                        at = q.getLong(14),
                     ),
                 )
             }
+        }
+    }
+
+    /** Adds the games in [history] that this device does not have yet. */
+    fun addMissing(history: List<Completion>) {
+        val known = all().mapTo(HashSet()) { it.uid }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            history.filter { it.uid !in known }.forEach { add(it) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 

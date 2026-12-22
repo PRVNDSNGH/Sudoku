@@ -153,7 +153,7 @@ class GameViewModelTest {
             .putString("values", values).putString("givens", values.map { if (it == '0') '0' else '1' }.joinToString(""))
             .putString("notes", List(81) { 0 }.joinToString(",")).putString("solution", solution)
             .putInt("mistakes", 2).putInt("hints", 1).putLong("elapsed", 90)
-            .putInt("wins_EASY", 3).putInt("st_won", 7).putLong("best_EASY", 200)
+            .remove("baselines").putInt("wins_EASY", 3).putInt("st_won", 7).putLong("best_EASY", 200)
             .commit()
         val old = newApp()
         assertEquals(7, old.state.value.stats.won)

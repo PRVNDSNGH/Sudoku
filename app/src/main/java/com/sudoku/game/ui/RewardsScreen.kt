@@ -83,6 +83,12 @@ fun RewardsScreen(state: GameUiState, vm: GameViewModel) {
                 }
             }
 
+            val games = LocalPlayGames.current
+            if (games != null && state.settings.playGames) {
+                Heading("LEADERBOARDS")
+                Panel { LeaderboardButtons(games) }
+            }
+
             Heading("TODAY'S MISSIONS", "$DAILY_MISSION_XP XP and $DAILY_MISSION_COINS coins each")
             Panel { dailyMissionProgress(state.history, state.today).forEach { MissionRow(it) } }
             Heading("THIS WEEK", "$WEEKLY_MISSION_XP XP and $WEEKLY_MISSION_COINS coins each")

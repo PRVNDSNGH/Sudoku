@@ -48,10 +48,20 @@ private fun Completion.scaled(base: Int) = when (kind) {
     else -> base
 }
 
-/** Winning the same shared puzzle again earns nothing, whether it came from a code or was the player's own. */
+/**
+ * The games that count for rewards. Winning the same shared puzzle again earns nothing, whether it
+ * came from a code or was the player's own. A challenge or stage won on two devices counts once.
+ */
 fun rewarded(history: List<Completion>): List<Completion> {
-    val seen = HashSet<Triple<GameMode, Difficulty, Long>>()
-    return history.filter { it.seed == NO_SEED || !it.won || seen.add(Triple(it.kind, it.difficulty, it.seed)) || it.mode != GameMode.CHALLENGE }
+    val seen = HashSet<Any>()
+    return history.filter {
+        when {
+            !it.won -> true
+            it.mode == GameMode.DAILY || it.mode == GameMode.JOURNEY -> seen.add(Triple(it.mode, it.dailyDate, it.stage))
+            it.seed == NO_SEED -> true
+            else -> seen.add(Triple(it.kind, it.difficulty, it.seed)) || it.mode != GameMode.CHALLENGE
+        }
+    }
 }
 
 /** XP for one game: the difficulty's base plus percentage bonuses, which add up. */

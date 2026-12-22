@@ -23,6 +23,8 @@ data class Completion(
     /** The puzzle's rules and seed, so that playing the same shared puzzle again can be recognised. */
     val kind: GameMode = mode.board,
     val seed: Long = NO_SEED,
+    /** When it ended, in milliseconds. Orders games from different devices. */
+    val at: Long = 0,
     /** The same on every device this game is synced to. */
     val uid: String = "",
     /** Row in [HistoryDb], or 0 before it is saved. */

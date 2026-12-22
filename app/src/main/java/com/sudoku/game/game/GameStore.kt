@@ -1,5 +1,7 @@
 package com.sudoku.game.game
 
+import org.json.JSONObject
+import java.util.UUID
 import android.content.Context
 
 /** A saved game with its undo and redo steps. */
@@ -112,35 +114,42 @@ class GameStore(context: Context) {
         return today
     }
 
-    fun bestTimes(): Map<Difficulty, Long> = Difficulty.entries.mapNotNull { d ->
-        prefs.getLong("best_${d.name}", -1L).takeIf { it >= 0 }?.let { d to it }
-    }.toMap()
-
-    fun setBest(d: Difficulty, seconds: Long) {
-        prefs.edit().putLong("best_${d.name}", seconds).apply()
+    /**
+     * Totals from before games were recorded, by device. The first call works them out from the
+     * running totals that versions up to 1.2 stored.
+     */
+    fun baselines(history: List<Completion>): Map<String, Baseline> {
+        prefs.getString("baselines", null)?.let { return CloudState.decodeBaselines(JSONObject(it)) }
+        val old = baselineFrom(
+            Stats(
+                won = prefs.getInt("st_won", 0),
+                lost = prefs.getInt("st_lost", 0),
+                flawless = prefs.getInt("st_flawless", 0),
+                totalSeconds = prefs.getLong("st_seconds", 0),
+                streak = prefs.getInt("st_streak", 0),
+                bestStreak = prefs.getInt("st_best_streak", 0),
+            ),
+            Difficulty.entries.associateWith { prefs.getInt("wins_${it.name}", 0) },
+            Difficulty.entries.filter { prefs.contains("best_${it.name}") }.associateWith { prefs.getLong("best_${it.name}", 0) },
+            history,
+        )
+        val all = if (old == Baseline()) emptyMap() else mapOf(UUID.randomUUID().toString() to old)
+        setBaselines(all)
+        return all
     }
 
-    fun wins(): Map<Difficulty, Int> = Difficulty.entries.associateWith { prefs.getInt("wins_${it.name}", 0) }
-
-    fun setWins(d: Difficulty, count: Int) {
-        prefs.edit().putInt("wins_${d.name}", count).apply()
+    fun setBaselines(all: Map<String, Baseline>) {
+        prefs.edit().putString("baselines", CloudState.encodeBaselines(all).toString()).apply()
     }
 
-    fun stats() = Stats(
-        won = prefs.getInt("st_won", 0),
-        lost = prefs.getInt("st_lost", 0),
-        flawless = prefs.getInt("st_flawless", 0),
-        totalSeconds = prefs.getLong("st_seconds", 0),
-        streak = prefs.getInt("st_streak", 0),
-        bestStreak = prefs.getInt("st_best_streak", 0),
-    )
-
-    fun saveStats(s: Stats) {
-        prefs.edit()
-            .putInt("st_won", s.won).putInt("st_lost", s.lost).putInt("st_flawless", s.flawless)
-            .putLong("st_seconds", s.totalSeconds).putInt("st_streak", s.streak).putInt("st_best_streak", s.bestStreak)
-            .apply()
+    fun setDailySince(day: Long) {
+        prefs.edit().putLong("daily_since", day).apply()
     }
+
+    /** When the synced settings were last changed by the player. */
+    var settingsAt: Long
+        get() = prefs.getLong("set_at", 0)
+        set(value) = prefs.edit().putLong("set_at", value).apply()
 
     fun ownedPalettes(): Set<Palette> {
         val names = prefs.getStringSet("owned_palettes", emptySet())!!
@@ -177,6 +186,7 @@ class GameStore(context: Context) {
             highlightPeers = prefs.getBoolean("set_peers", d.highlightPeers),
             highlightSame = prefs.getBoolean("set_same", d.highlightSame),
             autoRemoveNotes = prefs.getBoolean("set_autonotes", d.autoRemoveNotes),
+            playGames = prefs.getBoolean("set_play_games", d.playGames),
         )
     }
 
@@ -196,6 +206,7 @@ class GameStore(context: Context) {
             .putBoolean("set_peers", s.highlightPeers)
             .putBoolean("set_same", s.highlightSame)
             .putBoolean("set_autonotes", s.autoRemoveNotes)
+            .putBoolean("set_play_games", s.playGames)
             .apply()
     }
 

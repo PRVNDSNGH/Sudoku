@@ -118,7 +118,7 @@ class ModesTest {
         HistoryDb(app).use { db ->
             val old = db.all().single()
             assertEquals(16, old.uid.length)
-            assertEquals(game().copy(id = 1, uid = old.uid), old)
+            assertEquals(game().copy(id = 1, uid = old.uid, at = 100 * 86_400_000L + 1), old)
             assertEquals(emptySet<Long>(), db.logged())
         }
     }

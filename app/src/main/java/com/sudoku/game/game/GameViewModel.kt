@@ -35,17 +35,24 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     /** Today's local date. The day changes at the device's midnight. Replaced in tests. */
     internal var clock: () -> Long = { LocalDate.now().toEpochDay() }
 
+    private var baselines = store.baselines(db.all())
+
     private val _state = MutableStateFlow(
         GameUiState(
-            bestTimes = store.bestTimes(), wins = store.wins(), settings = store.settings(), stats = store.stats(),
-            history = db.all(), saves = store.saves(), today = clock(), dailySince = store.dailySince(clock()),
+            settings = store.settings(), history = db.all(), saves = store.saves(), today = clock(), dailySince = store.dailySince(clock()),
             ownedPalettes = store.ownedPalettes(), survivalRun = store.survivalRun(), lessonsDone = store.lessonsDone(),
         ).withProgress(),
     )
 
-    /** Works out rewards and streaks again after the history or the date changed. */
-    private fun GameUiState.withProgress() =
-        copy(progression = progression(history, stats, wins), dayStreak = dayStreak(history, today))
+    /** Works out totals, rewards and streaks again after the history changed. */
+    private fun GameUiState.withProgress(): GameUiState {
+        val t = Totals(history, baselines.values)
+        return copy(
+            stats = t.stats, wins = t.wins, bestTimes = t.bestTimes,
+            progression = progression(history, t.stats, t.wins), dayStreak = dayStreak(history, today),
+        )
+    }
+
     val state: StateFlow<GameUiState> = _state.asStateFlow()
 
     private val undoStack = ArrayDeque<Move>()
@@ -262,7 +269,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun closeSettings() = _state.update { it.copy(showSettings = false) }
 
     fun updateSettings(change: (Settings) -> Settings) {
-        val updated = change(_state.value.settings)
+        val old = _state.value.settings
+        val updated = change(old)
+        // Only a change to a setting that is synced makes this device's settings the newest.
+        if (updated.keepingLocal(old) != old) store.settingsAt = System.currentTimeMillis()
         store.saveSettings(updated)
         _state.update { it.copy(settings = updated) }
         Reminders.schedule(getApplication(), updated)
@@ -281,6 +291,42 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(ownedPalettes = owned) }
         }
         updateSettings { it.copy(palette = p) }
+    }
+
+    // ---- Google Play Games ----
+
+    fun syncStatus(status: SyncStatus) = _state.update { it.copy(sync = status) }
+
+    /** Everything on this device that is synced. */
+    fun cloudState(): CloudState {
+        val s = _state.value
+        val settings = s.settings.keepingLocal(Settings())
+        // Settings from before changes were timed still beat the defaults of a new device.
+        val changedAt = if (store.settingsAt == 0L && settings != Settings()) 1 else store.settingsAt
+        return CloudState(s.history.map { it.copy(id = 0) }, baselines, s.ownedPalettes, s.lessonsDone, s.dailySince, settings, changedAt)
+    }
+
+    /** Adds what [saved] has and this device does not. Returns the combined state, which the cloud should hold too. */
+    fun mergeCloud(saved: CloudState): CloudState {
+        val local = cloudState()
+        val merged = saved.merge(local)
+        if (merged == local) return merged
+        db.addMissing(merged.history)
+        store.setBaselines(merged.baselines)
+        store.setOwnedPalettes(merged.palettes)
+        store.setLessonsDone(merged.lessons)
+        store.setDailySince(merged.dailySince)
+        store.settingsAt = merged.settingsAt
+        val settings = merged.settings.keepingLocal(_state.value.settings)
+        store.saveSettings(settings)
+        baselines = merged.baselines
+        _state.update {
+            it.copy(
+                history = db.all(), ownedPalettes = merged.palettes, lessonsDone = merged.lessons,
+                dailySince = merged.dailySince, settings = settings,
+            ).withProgress()
+        }
+        return merged
     }
 
     // ---- Sound and vibration ----
@@ -509,6 +555,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             stage = s.stage,
             kind = s.kind,
             seed = s.seed,
+            at = System.currentTimeMillis(),
         ).let { db.add(it, currentLog(s)) }
         store.clear(s.mode)
         val run = when {
@@ -518,60 +565,20 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (s.mode == GameMode.SURVIVAL) store.setSurvivalRun(run)
 
-        var stats = s.stats
-        if (s.mode != GameMode.ZEN) {
-            stats = if (won) {
-                val streak = stats.streak + 1
-                stats.copy(
-                    won = stats.won + 1,
-                    flawless = stats.flawless + if (s.mistakes == 0) 1 else 0,
-                    totalSeconds = stats.totalSeconds + s.elapsed,
-                    streak = streak,
-                    bestStreak = maxOf(stats.bestStreak, streak),
-                )
-            } else {
-                stats.copy(lost = stats.lost + 1, streak = 0)
-            }
-            store.saveStats(stats)
-        }
-
-        // Best times and unlocks belong to classic games only.
-        var bestTimes = s.bestTimes
-        var wins = s.wins
-        var newRecord = false
-        var recordGain = 0L
-        var justUnlocked: Difficulty? = null
-        if (won && s.mode == GameMode.CLASSIC) {
-            val best = bestTimes[s.difficulty]
-            if (best == null || s.elapsed < best) {
-                newRecord = true
-                recordGain = if (best == null) 0 else best - s.elapsed
-                store.setBest(s.difficulty, s.elapsed)
-                bestTimes = bestTimes + (s.difficulty to s.elapsed)
-            }
-            val count = (wins[s.difficulty] ?: 0) + 1
-            store.setWins(s.difficulty, count)
-            wins = wins + (s.difficulty to count)
-            justUnlocked = Difficulty.entries.getOrNull(s.difficulty.ordinal + 1)
-                ?.takeIf { !isUnlocked(it, s.wins) && isUnlocked(it, wins) }
-        }
-
         if (won) {
             beep(ToneGenerator.TONE_CDMA_CONFIRM, 400)
             vibrate(Haptic.WIN)
         }
         _state.update {
-            it.copy(
-                stats = stats,
-                wins = wins,
-                bestTimes = bestTimes,
-                newRecord = newRecord,
-                recordGain = recordGain,
-                justUnlocked = justUnlocked,
-                history = it.history + result,
-                saves = it.saves - it.mode,
-                survivalRun = run,
-            ).withProgress().let { after -> after.copy(reward = rewardBetween(it.progression, after.progression)) }
+            val after = it.copy(history = it.history + result, saves = it.saves - it.mode, survivalRun = run).withProgress()
+            val best = it.bestTimes[it.difficulty]
+            val record = won && it.mode == GameMode.CLASSIC && (best == null || it.elapsed < best)
+            after.copy(
+                newRecord = record,
+                recordGain = if (record && best != null) best - it.elapsed else 0,
+                justUnlocked = Difficulty.entries.firstOrNull { d -> !isUnlocked(d, it.wins) && isUnlocked(d, after.wins) },
+                reward = rewardBetween(it.progression, after.progression),
+            )
         }
     }
 
