@@ -16,6 +16,18 @@ import com.sudoku.game.game.PICKED_MODES
 import com.sudoku.game.game.JOURNEY_STAGES
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -507,7 +519,8 @@ private fun GameScreen(state: GameUiState, vm: GameViewModel) {
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
             SudokuBoard(state, onSelect = vm::select)
-            if (state.paused) PausedOverlay(onResume = vm::resume)
+            val veil by animateFloatAsState(if (state.paused) 1f else 0f, tween(200), label = "veil")
+            if (veil > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = veil }) { PausedOverlay(onResume = vm::resume) }
         }
         val hint = state.hint
         if (hint != null && !state.paused) {
@@ -723,8 +736,12 @@ private fun NumberPad(state: GameUiState, onNumber: (Int) -> Unit) {
 
 @Composable
 internal fun RowScope.NumberKey(n: Int, color: Color, enabled: Boolean, onNumber: (Int) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val press by animateFloatAsState(if (pressed) 0.82f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "press")
     Box(
-        Modifier.weight(1f).aspectRatio(0.8f).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled) { onNumber(n) },
+        Modifier.weight(1f).aspectRatio(0.8f).graphicsLayer { scaleX = press; scaleY = press }
+            .clip(RoundedCornerShape(12.dp)).clickable(source, androidx.compose.foundation.LocalIndication.current, enabled = enabled) { onNumber(n) },
         contentAlignment = Alignment.Center,
     ) {
         if (enabled) Text(n.toString(), fontSize = 34.sp, fontWeight = FontWeight.Light, color = color)
@@ -742,8 +759,15 @@ internal fun formatTime(seconds: Long): String {
 private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
     val best = state.bestTimes[state.difficulty]
     val streak = state.dayStreak.current
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, tween(450)) }
+    val bounce = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { bounce.animateTo(1f, spring(Spring.DampingRatioLowBouncy, Spring.StiffnessLow)) }
+    val glow by rememberInfiniteTransition(label = "trophy").animateFloat(
+        1f, 1.1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "glow",
+    )
     Box(
-        Modifier.fillMaxSize()
+        Modifier.fillMaxSize().graphicsLayer { alpha = enter.value }
             .background(Brush.verticalGradient(listOf(Color(0xFF3F51B5), Color(0xFF1A237E))))
             .clickable(enabled = false) {},
         contentAlignment = Alignment.Center,
@@ -751,9 +775,13 @@ private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
         // A beaten record gets a bigger celebration than an ordinary win.
         val beaten = state.recordGain > 0
         Confetti(count = if (beaten) 130 else 60)
-        Column(Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(28.dp)
+                .graphicsLayer { translationY = (1f - enter.value) * 60.dp.toPx() },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             if (beaten) {
-                Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(72.dp))
+                Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(72.dp).graphicsLayer { scaleX = bounce.value * glow; scaleY = bounce.value * glow })
             }
             Text(
                 when {
@@ -763,6 +791,7 @@ private fun WinOverlay(state: GameUiState, vm: GameViewModel) {
                     state.mode == GameMode.SURVIVAL -> "Round ${state.stage} Cleared!"
                     else -> "Level Completed!"
                 },
+                modifier = Modifier.graphicsLayer { scaleX = 0.6f + 0.4f * bounce.value; scaleY = 0.6f + 0.4f * bounce.value },
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,

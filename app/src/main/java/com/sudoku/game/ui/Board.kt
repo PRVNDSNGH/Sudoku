@@ -1,5 +1,10 @@
 package com.sudoku.game.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +19,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -44,6 +57,7 @@ internal fun Board(
     val thin = colors.outlineVariant
     val size = layout.size
     val sums = layout.cages.associate { it.cells.min() to it.sum }
+    val complete = remember(cells, layout) { completeCells(layout, cells) }
 
     BoxWithConstraints(
         modifier
@@ -76,21 +90,60 @@ internal fun Board(
                         val cell = cells[i]
                         val tap = if (onSelect == null) Modifier else Modifier.clickable { onSelect(i) }
                         val shade = layout.diagonal && layout.diagonals.any { i in it.cells }
+                        val fill by animateColorAsState(background(i), tween(160), label = "fill")
+                        val isWrong = wrong(i)
+                        val pop = remember { Animatable(1f) }
+                        val shake = remember { Animatable(0f) }
+                        val flash = remember { Animatable(0f) }
+                        var seenValue by remember { mutableStateOf(cell.value) }
+                        var wasWrong by remember { mutableStateOf(isWrong) }
+                        var wasComplete by remember { mutableStateOf(i in complete) }
+                        LaunchedEffect(cell.value) {
+                            if (cell.value != 0 && cell.value != seenValue && !cell.given) {
+                                pop.snapTo(0.4f)
+                                pop.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+                            }
+                            seenValue = cell.value
+                        }
+                        LaunchedEffect(isWrong) {
+                            if (isWrong && !wasWrong) {
+                                for (x in listOf(-1f, 1f, -0.6f, 0.6f, 0f)) shake.animateTo(x, tween(45))
+                            }
+                            wasWrong = isWrong
+                        }
+                        val done = i in complete
+                        LaunchedEffect(done) {
+                            if (done && !wasComplete) {
+                                delay(((r + c) * 35).toLong()) // a ripple across the finished row, column or box
+                                flash.animateTo(1f, tween(140))
+                                flash.animateTo(0f, tween(420))
+                            }
+                            wasComplete = done
+                        }
                         Box(
                             Modifier.weight(1f).fillMaxHeight()
+                                .graphicsLayer {
+                                    val f = flash.value
+                                    scaleX = 1f + 0.12f * f
+                                    scaleY = 1f + 0.12f * f
+                                    translationX = shake.value * 4.dp.toPx()
+                                }
                                 .background(if (shade) colors.onSurface.copy(alpha = 0.09f) else Color.Transparent)
-                                .background(background(i)).then(tap),
+                                .background(fill)
+                                .drawBehind { drawRect(Gold, alpha = 0.55f * flash.value) }
+                                .then(tap),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (cell.value != 0) {
                                 Text(
                                     cell.value.toString(),
+                                    Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value; alpha = pop.value.coerceIn(0f, 1f) },
                                     fontSize = valueSize,
                                     lineHeight = valueSize,
                                     fontWeight = if (cell.given) FontWeight.SemiBold else FontWeight.Normal,
                                     color = when {
                                         cell.given -> colors.onSurface
-                                        wrong(i) -> colors.error
+                                        isWrong -> colors.error
                                         else -> colors.primary
                                     },
                                 )
@@ -154,4 +207,22 @@ private fun NotesGrid(notes: Int, size: TextUnit, highlight: Int, modifier: Modi
             }
         }
     }
+}
+
+/** Cells whose row, column or box is completely filled with different numbers. */
+private fun completeCells(layout: Layout, cells: List<Cell>): Set<Int> {
+    val n = layout.size
+    val out = HashSet<Int>()
+    fun check(unit: List<Int>) {
+        val seen = HashSet<Int>()
+        if (unit.all { cells[it].value != 0 && seen.add(cells[it].value) }) out.addAll(unit)
+    }
+    for (a in 0 until n) {
+        check(List(n) { a * n + it })
+        check(List(n) { it * n + a })
+    }
+    for (br in 0 until n step layout.boxRows) for (bc in 0 until n step layout.boxCols) {
+        check(buildList { for (r in br until br + layout.boxRows) for (c in bc until bc + layout.boxCols) add(r * n + c) })
+    }
+    return out
 }
