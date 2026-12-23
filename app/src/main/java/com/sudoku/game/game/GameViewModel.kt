@@ -58,6 +58,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private val undoStack = ArrayDeque<Move>()
     private val redoStack = ArrayDeque<Move>()
     private val log = ArrayList<GameLog.Entry>()
+    internal var generationDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default
     private var generating: Job? = null
 
     init {
@@ -196,7 +197,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.loading) return
         _state.update { it.blank().copy(inGame = true, loading = true) }
         generating = viewModelScope.launch {
-            val p = withContext(Dispatchers.Default) { generate() }
+            val p = withContext(generationDispatcher) { generate() }
             undoStack.clear()
             redoStack.clear()
             log.clear()

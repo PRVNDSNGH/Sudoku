@@ -262,9 +262,18 @@ class GameViewModelTest {
 
     @Test
     fun leavingWhileLoadingStaysOnTheMenu() {
+        val queued = java.util.ArrayDeque<Runnable>()
+        vm.generationDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                queued.addLast(block)
+            }
+        }
         vm.newGame(GameMode.CLASSIC, Difficulty.EASY)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(s.loading)
+        assertFalse(queued.isEmpty())
         vm.backToMenu()
-        Thread.sleep(200)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(s.inGame || s.loading)
         assertTrue(s.saves.isEmpty())
