@@ -69,7 +69,7 @@ class StepFinder(private val layout: Layout, private val values: IntArray, priva
         for (h in houses) {
             val i = h.cells.singleOrNull { values[it] == 0 } ?: continue
             val d = digits(cand[i]).singleOrNull() ?: continue
-            yield(Step(Technique.LAST_CELL, "Only one cell in ${h.name} is empty, and $d is the number missing.", h.cells.filter { it != i }, i to d))
+            yield(Step(Technique.LAST_CELL, "Only one cell in ${h.name} is empty. ${h.name.replaceFirstChar { it.uppercase() }} already has ${digits(h.cells.filter { it != i }.fold(0) { m, c -> m or (1 shl values[c]) }).words()}, so $d is the number missing.", h.cells.filter { it != i }, i to d))
         }
     }
 
@@ -79,15 +79,24 @@ class StepFinder(private val layout: Layout, private val values: IntArray, priva
             // The placed digits that keep d out of the other empty cells.
             val blockers = h.cells.filter { it != i && values[it] == 0 }
                 .mapNotNull { cell -> board.firstOrNull { values[it] == d && layout.isPeer(it, cell) } }.distinct()
-            yield(Step(Technique.HIDDEN_SINGLE, "In ${h.name}, $d fits in only one cell: ${layout.cellName(i)}.", blockers, i to d))
+            yield(Step(Technique.HIDDEN_SINGLE, "In ${h.name}, $d has to go somewhere. Every other empty cell there already sees a $d in its row, column or box (highlighted), so $d can only go in ${layout.cellName(i)}.", blockers, i to d))
         }
+    }
+
+    /** Which numbers each row, column or box of cell [i] already holds, and so why only [d] is left. */
+    private fun nakedWhy(i: Int, d: Int): String {
+        val parts = houses.filter { i in it.cells }.mapNotNull { h ->
+            val seen = digits(h.cells.filter { it != i }.fold(0) { m, c -> if (values[c] != 0) m or (1 shl values[c]) else m })
+            if (seen.isEmpty()) null else "${h.name} has ${seen.words()}"
+        }
+        return "${layout.cellName(i).replaceFirstChar { it.uppercase() }} sees: ${parts.joinToString("; ")}. Every number except $d is ruled out, so $d goes here."
     }
 
     private fun nakedSingles() = sequence {
         for (i in board) {
             val d = digits(cand[i]).singleOrNull() ?: continue
             val seen = board.filter { it != i && values[it] != 0 && layout.isPeer(i, it) }.distinctBy { values[it] }
-            yield(Step(Technique.NAKED_SINGLE, "Every number except $d is ruled out in ${layout.cellName(i)}.", seen, i to d))
+            yield(Step(Technique.NAKED_SINGLE, nakedWhy(i, d), seen, i to d))
         }
     }
 
@@ -269,7 +278,7 @@ fun findHint(layout: Layout, cells: List<Cell>, solution: List<Int>, selected: I
     if (step != null) return Hint(step.technique.label, step.text, step.evidence, step)
     val i = if (selected in empty) selected else empty.first()
     return Hint(
-        "Answer", "No single technique solves this position, so here is the answer for ${layout.cellName(i)}: ${solution[i]}.", emptyList(),
+        "Answer", "No single technique solves this position, so here is the answer for ${layout.cellName(i)}: ${solution[i]}. This is the one number that completes the puzzle's only valid solution, even though no simple rule shows it.", emptyList(),
         Step(Technique.NAKED_SINGLE, "", emptyList(), i to solution[i]),
     )
 }
