@@ -47,6 +47,16 @@ class TechniquesTest {
     }
 
     @Test
+    fun placingHintsSayWhyTheNumberFits() {
+        val p = SudokuGenerator.generate(Difficulty.EASY, Random(3))
+        val cells = p.puzzle.map { Cell(it, it != 0) }
+        val hint = findHint(Layout.STANDARD, cells, p.solution.toList(), -1)!!
+        val place = hint.step!!.place!!
+        assertEquals(p.solution[place.first], place.second)
+        assertTrue(hint.text, hint.text.contains("already") || hint.text.contains("sees"))
+    }
+
+    @Test
     fun aWrongNumberComesFirst() {
         val p = SudokuGenerator.generate(Difficulty.EASY, Random(1))
         val cells = p.puzzle.map { Cell(it, it != 0) }.toMutableList()
